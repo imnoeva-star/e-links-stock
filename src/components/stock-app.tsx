@@ -528,13 +528,12 @@ export default function StockApp() {
             <PageHeading eyebrow="ADMINISTRATION" title="Paramètres de la boutique" subtitle="Configurez les prix, le rapport quotidien et votre connexion Telegram." />
             {session.role === "admin" && settings && <div className="settings-grid">
               <div className="panel"><div className="panel-heading"><div><h3>Préférences de la boutique</h3><p>Les paramètres s'appliquent uniquement à cette boutique.</p></div></div>
-                <form className="form-stack" onSubmit={(event) => submit(event, "/api/settings", "PATCH", readSettings(event))}>
+                <form id="shop-settings-form" className="form-stack" onSubmit={(event) => submit(event, "/api/settings", "PATCH", readSettings(event))}>
                   <label>Devise<select name="currency" defaultValue={settings.currency} required>{CURRENCIES.map((currency) => <option key={currency.value} value={currency.value}>{currency.label}</option>)}</select></label>
                   <label>Fuseau horaire<input name="timezone" defaultValue={settings.timezone} required /></label>
                   <label>Heure d'envoi du rapport<input name="reportTime" type="time" defaultValue={settings.reportTime} required /></label>
                   <label className="toggle-row"><span><strong>Afficher et enregistrer les prix</strong><small>Désactivez si la boutique ne suit pas les montants.</small></span><input name="pricesEnabled" type="checkbox" defaultChecked={settings.pricesEnabled} /></label>
                   <label>Chat ID Telegram<input name="telegramChatId" defaultValue={settings.telegramChatId ?? ""} placeholder="Ex. -1001234567890" /></label>
-                  <button className="button button-primary" disabled={working}>Enregistrer les paramètres</button>
                 </form>
                 <p className="secure-note"><span>i</span> Le jeton du bot est conservé côté serveur dans TELEGRAM_BOT_TOKEN.</p>
                 {!settings.telegramConfiguration?.botConfigured && <p className="telegram-status telegram-status-error">TELEGRAM_BOT_TOKEN n'est pas configuré dans les variables d'environnement Render.</p>}
@@ -575,6 +574,7 @@ export default function StockApp() {
                 {telegramBotLink && <p className="telegram-status telegram-link-note">
                   Ouvrez <a href={telegramBotLink.link} target="_blank" rel="noopener noreferrer">@{telegramBotLink.botUsername}</a> dans Telegram, puis envoyez /start. Dans un groupe, ajoutez le bot puis envoyez /start@{telegramBotLink.botUsername}. Il vous donnera le Chat ID à enregistrer ci-dessus.
                 </p>}
+                <button className="button button-primary button-wide settings-save-button" type="submit" form="shop-settings-form" disabled={working}>Enregistrer les paramètres</button>
               </div>
               <div className="panel"><div className="panel-heading"><div><h3>Utilisateurs & rôles</h3><p>Accès Admin ou Vendeur à cette boutique.</p></div></div>
                 <form className="form-stack compact-form" onSubmit={(event) => {
