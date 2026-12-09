@@ -1,0 +1,27 @@
+name: Deploy E-Links to Render
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Trigger Render deployment
+        env:
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          set -eu
+          if [ -z "$RENDER_DEPLOY_HOOK" ]; then
+            echo "::warning::Set the RENDER_DEPLOY_HOOK Actions secret to enable deployments."
+            exit 0
+          fi
+          curl --fail-with-body --silent --show-error --max-time 60 \
+            -X POST "$RENDER_DEPLOY_HOOK"

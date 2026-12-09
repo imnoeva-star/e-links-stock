@@ -25,6 +25,8 @@ Le workflow GitHub Actions `.github/workflows/daily-reports.yml` appelle `POST /
 
 Le Blueprint `render.yaml` crée un service web gratuit, utilise `/api/health` pour son contrôle de santé et demande les secrets directement dans Render. Le dépôt ne contient aucune valeur de `.env.local`. Le schéma de base déjà initialisé est utilisé au démarrage ; appliquer les migrations localement avec `npm run db:migrate` avant un déploiement qui modifie le schéma.
 
+Render est connecté à un autre compte GitHub dans l’espace actuel. Pour déployer sans modifier ce lien, utiliser l’URL du dépôt public lors de la création du Blueprint. Après création du service, ajouter son Deploy Hook au secret GitHub Actions `RENDER_DEPLOY_HOOK` ; le workflow de déploiement déclenchera alors les mises à jour après chaque push sur `main`.
+
 ## Isolation et ventes
 
 - Les boutiques sont isolées côté serveur à partir de l’adhésion de la session ; un `shop_id` fourni par le navigateur ne détermine jamais l’accès.

@@ -16,4 +16,4 @@ services:
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: CRON_SECRET
-        generateValue: true
+        sync: false
