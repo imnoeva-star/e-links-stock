@@ -261,9 +261,24 @@ export default function StockApp() {
   }
 
   async function logout() {
-    await runAction(() => api("/api/logout", "POST", {}), "Session fermée.", false);
-    setSession(null);
-    setCatalog({ categories: [], brands: [], models: [], stock: [] });
+    setWorking(true);
+    setNotice(null);
+    try {
+      await api("/api/logout", "POST", {});
+      setSession(null);
+      setLoginShops([]);
+      setCatalog({ categories: [], brands: [], models: [], stock: [] });
+      setSales([]);
+      setSettings(null);
+      setReport(null);
+      setMembers([]);
+      setPage("overview");
+      setNotice({ text: "Session fermée.", error: false });
+    } catch (error) {
+      showError(error);
+    } finally {
+      setWorking(false);
+    }
   }
 
   async function sellItem(event: FormEvent<HTMLFormElement>) {
@@ -297,10 +312,10 @@ export default function StockApp() {
   }
 
   async function deleteCatalogItem(kind: string, item: { id: string; name: string }) {
-    if (!window.confirm(`Supprimer définitivement « ${item.name} » s’il n’est pas utilisé ?`)) return;
+    if (!window.confirm(`Supprimer définitivement « ${item.name} » ? Cette suppression est possible uniquement si aucun historique ne le référence.`)) return;
     await runAction(
       () => api("/api/catalog", "DELETE", { kind, id: item.id, hard: true }),
-      "Élément supprimé.",
+      kind === "stock" ? "Article supprimé." : "Élément supprimé.",
     );
   }
 
@@ -415,14 +430,14 @@ export default function StockApp() {
         <button className="profile-button" onClick={logout}>
           <span className="profile-avatar">{initials(session.fullName)}</span>
           <span className="profile-details">{session.fullName}<small>{session.role === "admin" ? "Administrateur" : "Vendeur"}</small></span>
-          <span className="profile-exit" aria-label="Se déconnecter">↗</span>
+          <span className="profile-exit">↗ Déconnexion</span>
         </button>
       </aside>
 
       <main className="main-area">
         <header className="topbar">
           <div className="breadcrumb"><span>Workspace</span><b>/</b><strong>{currentLabel}</strong></div>
-          <div className="topbar-actions"><span className="live-indicator"><i /> Données à jour</span><span className="topbar-divider" /><span className="today-label">{new Intl.DateTimeFormat("fr-FR", { dateStyle: "long" }).format(new Date())}</span><button className="icon-button" title="Actualiser" onClick={() => void loadWorkspace()}>↻</button></div>
+          <div className="topbar-actions"><span className="live-indicator"><i /> Données à jour</span><span className="topbar-divider" /><span className="today-label">{new Intl.DateTimeFormat("fr-FR", { dateStyle: "long" }).format(new Date())}</span><button className="icon-button" title="Actualiser" onClick={() => void loadWorkspace()}>↻</button><button className="topbar-logout" onClick={logout} disabled={working}><span aria-hidden="true">↗</span> Déconnexion</button></div>
         </header>
 
         <div className="content-wrap">
@@ -481,6 +496,7 @@ export default function StockApp() {
               isAdmin={session.role === "admin"}
               onRestock={(item) => void submitRestock(item)}
               onEdit={(item) => void updateStockItem(item)}
+              onDelete={(item) => void deleteCatalogItem("stock", { id: item.id, name: `${item.brandName} ${item.modelName} · ${item.categoryName}` })}
             />
           </section>}
 
@@ -697,12 +713,12 @@ function SalesTable({ sales, currency, pricesEnabled, compact = false }: { sales
   </tbody></table>{!sales.length && !compact && <div className="table-empty">Aucune vente dans la période sélectionnée.</div>}</div>;
 }
 
-function StockTable({ stock, currency, pricesEnabled, isAdmin, onRestock, onEdit }: {
+function StockTable({ stock, currency, pricesEnabled, isAdmin, onRestock, onEdit, onDelete }: {
   stock: StockItem[]; currency: string; pricesEnabled: boolean; isAdmin: boolean;
-  onRestock: (item: StockItem) => void; onEdit: (item: StockItem) => void;
+  onRestock: (item: StockItem) => void; onEdit: (item: StockItem) => void; onDelete: (item: StockItem) => void;
 }) {
   return <div className="panel stock-panel"><div className="table-scroll"><table className="data-table"><thead><tr><th>Modèle</th><th>Accessoire</th><th>Prix unitaire</th><th>Seuil</th><th>Disponible</th><th>État</th>{isAdmin && <th className="align-right">Actions</th>}</tr></thead><tbody>
-    {stock.map((item) => <tr key={item.id}><td><div className="model-cell"><span className="model-glyph">{item.brandName.slice(0, 1)}</span><span><strong>{item.brandName} {item.modelName}</strong><small>Réf. {item.id.slice(0, 7).toUpperCase()}</small></span></div></td><td>{item.categoryName}</td><td>{pricesEnabled ? money(item.unitPrice, currency) : "Désactivé"}</td><td>{item.lowStockThreshold}</td><td><strong className={item.quantity <= item.lowStockThreshold ? "text-warning" : ""}>{item.quantity} u.</strong></td><td><span className={`status-pill ${item.quantity === 0 ? "status-empty" : item.quantity <= item.lowStockThreshold ? "status-low" : "status-ok"}`}><i />{item.quantity === 0 ? "Épuisé" : item.quantity <= item.lowStockThreshold ? "Stock bas" : "Disponible"}</span></td>{isAdmin && <td className="align-right action-cell"><button className="small-action" onClick={() => onEdit(item)}>Modifier</button><button className="small-action" onClick={() => onRestock(item)}>＋ Entrée</button></td>}</tr>)}
+    {stock.map((item) => <tr key={item.id}><td><div className="model-cell"><span className="model-glyph">{item.brandName.slice(0, 1)}</span><span><strong>{item.brandName} {item.modelName}</strong><small>Réf. {item.id.slice(0, 7).toUpperCase()}</small></span></div></td><td>{item.categoryName}</td><td>{pricesEnabled ? money(item.unitPrice, currency) : "Désactivé"}</td><td>{item.lowStockThreshold}</td><td><strong className={item.quantity <= item.lowStockThreshold ? "text-warning" : ""}>{item.quantity} u.</strong></td><td><span className={`status-pill ${item.quantity === 0 ? "status-empty" : item.quantity <= item.lowStockThreshold ? "status-low" : "status-ok"}`}><i />{item.quantity === 0 ? "Épuisé" : item.quantity <= item.lowStockThreshold ? "Stock bas" : "Disponible"}</span></td>{isAdmin && <td className="align-right action-cell"><button className="small-action" onClick={() => onEdit(item)}>Modifier</button><button className="small-action" onClick={() => onRestock(item)}>＋ Entrée</button><button className="small-action small-action-danger" onClick={() => onDelete(item)}>Supprimer</button></td>}</tr>)}
   </tbody></table>{stock.length === 0 && <div className="table-empty">Aucun article ne correspond à cette recherche.</div>}</div></div>;
 }
 
