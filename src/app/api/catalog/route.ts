@@ -1,0 +1,279 @@
+import { and, asc, count, eq, sql } from "drizzle-orm";
+import { NextResponse } from "next/server";
+import { assertSameOrigin, handleApiError, readJson } from "@/lib/api";
+import { getSession } from "@/lib/auth";
+import { db } from "@/lib/db";
+import {
+  brands,
+  categories,
+  deviceModels,
+  saleLines,
+  stockItems,
+  stockMovements,
+} from "@/lib/db/schema";
+import {
+  catalogCreateSchema,
+  catalogDeleteSchema,
+  catalogUpdateSchema,
+} from "@/lib/validation";
+
+export const runtime = "nodejs";
+
+function isUniqueViolation(error: unknown) {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "23505";
+}
+
+export async function GET() {
+  try {
+    const session = await getSession();
+    if (!session) return NextResponse.json({ error: "Authentification requise." }, { status: 401 });
+    const shopId = session.shopId;
+
+    const [categoryRows, brandRows, modelRows, stockRows] = await Promise.all([
+      db.select().from(categories).where(eq(categories.shopId, shopId)).orderBy(asc(categories.name)),
+      db.select().from(brands).where(eq(brands.shopId, shopId)).orderBy(asc(brands.name)),
+      db.select({
+        id: deviceModels.id,
+        brandId: deviceModels.brandId,
+        name: deviceModels.name,
+        active: sql<boolean>`${deviceModels.active} and ${brands.active}`,
+        brandName: brands.name,
+      }).from(deviceModels)
+        .innerJoin(brands, and(eq(brands.shopId, shopId), eq(brands.id, deviceModels.brandId)))
+        .where(eq(deviceModels.shopId, shopId))
+        .orderBy(asc(brands.name), asc(deviceModels.name)),
+      db.select({
+        id: stockItems.id,
+        categoryId: stockItems.categoryId,
+        modelId: stockItems.modelId,
+        quantity: stockItems.quantity,
+        unitPrice: stockItems.unitPrice,
+        lowStockThreshold: stockItems.lowStockThreshold,
+        active: sql<boolean>`${stockItems.active} and ${categories.active} and ${deviceModels.active} and ${brands.active}`,
+        categoryName: categories.name,
+        brandName: brands.name,
+        modelName: deviceModels.name,
+      }).from(stockItems)
+        .innerJoin(categories, and(eq(categories.shopId, shopId), eq(categories.id, stockItems.categoryId)))
+        .innerJoin(deviceModels, and(eq(deviceModels.shopId, shopId), eq(deviceModels.id, stockItems.modelId)))
+        .innerJoin(brands, and(eq(brands.shopId, shopId), eq(brands.id, deviceModels.brandId)))
+        .where(eq(stockItems.shopId, shopId))
+        .orderBy(asc(brands.name), asc(deviceModels.name), asc(categories.name)),
+    ]);
+
+    return NextResponse.json({ categories: categoryRows, brands: brandRows, models: modelRows, stock: stockRows });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    assertSameOrigin(request);
+    const session = await getSession();
+    if (!session) return NextResponse.json({ error: "Authentification requise." }, { status: 401 });
+    if (session.role !== "admin") return NextResponse.json({ error: "Accès réservé à l'Admin." }, { status: 403 });
+
+    const parsed = catalogCreateSchema.safeParse(await readJson(request));
+    if (!parsed.success) return NextResponse.json({ error: "Données de catalogue invalides.", details: parsed.error.flatten() }, { status: 422 });
+    const input = parsed.data;
+    const shopId = session.shopId;
+
+    if (input.kind === "category") {
+      const [created] = await db.insert(categories).values({ shopId, name: input.name }).returning();
+      return NextResponse.json({ item: created }, { status: 201 });
+    }
+    if (input.kind === "brand") {
+      const [created] = await db.insert(brands).values({ shopId, name: input.name }).returning();
+      return NextResponse.json({ item: created }, { status: 201 });
+    }
+    if (input.kind === "model") {
+      const [brand] = await db.select({ id: brands.id }).from(brands)
+        .where(and(eq(brands.id, input.brandId), eq(brands.shopId, shopId), eq(brands.active, true))).limit(1);
+      if (!brand) return NextResponse.json({ error: "Marque introuvable ou inactive." }, { status: 422 });
+      const [created] = await db.insert(deviceModels).values({
+        shopId, brandId: input.brandId, name: input.name,
+      }).returning();
+      return NextResponse.json({ item: created }, { status: 201 });
+    }
+
+    const [category, model] = await Promise.all([
+      db.select({ id: categories.id }).from(categories)
+        .where(and(eq(categories.id, input.categoryId), eq(categories.shopId, shopId), eq(categories.active, true))).limit(1),
+      db.select({ id: deviceModels.id }).from(deviceModels)
+        .innerJoin(brands, and(eq(brands.shopId, shopId), eq(brands.id, deviceModels.brandId), eq(brands.active, true)))
+        .where(and(eq(deviceModels.id, input.modelId), eq(deviceModels.shopId, shopId), eq(deviceModels.active, true))).limit(1),
+    ]);
+    if (!category[0] || !model[0]) {
+      return NextResponse.json({ error: "La catégorie et le modèle doivent exister et être actifs dans cette boutique." }, { status: 422 });
+    }
+
+    const [created] = await db.transaction(async (tx) => {
+      const [item] = await tx.insert(stockItems).values({
+        shopId,
+        categoryId: input.categoryId,
+        modelId: input.modelId,
+        quantity: input.quantity,
+        unitPrice: input.unitPrice == null ? null : String(input.unitPrice),
+        lowStockThreshold: input.lowStockThreshold,
+      }).returning();
+      if (item.quantity > 0) {
+        await tx.insert(stockMovements).values({
+          shopId,
+          stockItemId: item.id,
+          type: "opening",
+          quantityDelta: item.quantity,
+          quantityAfter: item.quantity,
+          createdBy: session.userId,
+          note: "Stock initial",
+        });
+      }
+      return [item];
+    });
+    return NextResponse.json({ item: created }, { status: 201 });
+  } catch (error) {
+    if (isUniqueViolation(error)) return NextResponse.json({ error: "Cet élément existe déjà dans la boutique." }, { status: 409 });
+    return handleApiError(error);
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    assertSameOrigin(request);
+    const session = await getSession();
+    if (!session) return NextResponse.json({ error: "Authentification requise." }, { status: 401 });
+    if (session.role !== "admin") return NextResponse.json({ error: "Accès réservé à l'Admin." }, { status: 403 });
+    const parsed = catalogUpdateSchema.safeParse(await readJson(request));
+    if (!parsed.success) return NextResponse.json({ error: "Données de modification invalides.", details: parsed.error.flatten() }, { status: 422 });
+    const input = parsed.data;
+    const scope = session.shopId;
+    let updated: unknown;
+
+    if (input.kind === "category") {
+      const [row] = await db.update(categories).set({
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.active !== undefined ? { active: input.active } : {}),
+      }).where(and(eq(categories.id, input.id), eq(categories.shopId, scope))).returning();
+      updated = row;
+    } else if (input.kind === "brand") {
+      const [row] = await db.update(brands).set({
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.active !== undefined ? { active: input.active } : {}),
+      }).where(and(eq(brands.id, input.id), eq(brands.shopId, scope))).returning();
+      updated = row;
+    } else if (input.kind === "model") {
+      if (input.brandId) {
+        const [brand] = await db.select({ id: brands.id }).from(brands)
+          .where(and(eq(brands.id, input.brandId), eq(brands.shopId, scope))).limit(1);
+        if (!brand) return NextResponse.json({ error: "Marque introuvable dans cette boutique." }, { status: 422 });
+      }
+      const [row] = await db.update(deviceModels).set({
+        ...(input.brandId !== undefined ? { brandId: input.brandId } : {}),
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.active !== undefined ? { active: input.active } : {}),
+      }).where(and(eq(deviceModels.id, input.id), eq(deviceModels.shopId, scope))).returning();
+      updated = row;
+    } else {
+      const [current] = await db.select({
+        categoryId: stockItems.categoryId,
+        modelId: stockItems.modelId,
+      }).from(stockItems).where(and(
+        eq(stockItems.id, input.id),
+        eq(stockItems.shopId, scope),
+      )).limit(1);
+      if (!current) return NextResponse.json({ error: "Élément introuvable dans cette boutique." }, { status: 404 });
+      const nextCategoryId = input.categoryId ?? current.categoryId;
+      const nextModelId = input.modelId ?? current.modelId;
+      const [category, model] = await Promise.all([
+        db.select({ id: categories.id }).from(categories).where(and(
+          eq(categories.id, nextCategoryId),
+          eq(categories.shopId, scope),
+        )).limit(1),
+        db.select({ id: deviceModels.id }).from(deviceModels).where(and(
+          eq(deviceModels.id, nextModelId),
+          eq(deviceModels.shopId, scope),
+        )).limit(1),
+      ]);
+      if (!category[0] || !model[0]) {
+        return NextResponse.json({ error: "Catégorie ou modèle invalide pour cette boutique." }, { status: 422 });
+      }
+      const [row] = await db.update(stockItems).set({
+        categoryId: nextCategoryId,
+        modelId: nextModelId,
+        ...(input.unitPrice !== undefined ? { unitPrice: input.unitPrice === null ? null : String(input.unitPrice) } : {}),
+        ...(input.lowStockThreshold !== undefined ? { lowStockThreshold: input.lowStockThreshold } : {}),
+        ...(input.active !== undefined ? { active: input.active } : {}),
+        updatedAt: new Date(),
+      }).where(and(eq(stockItems.id, input.id), eq(stockItems.shopId, scope))).returning();
+      updated = row;
+    }
+    if (!updated) return NextResponse.json({ error: "Élément introuvable dans cette boutique." }, { status: 404 });
+    return NextResponse.json({ item: updated });
+  } catch (error) {
+    if (isUniqueViolation(error)) return NextResponse.json({ error: "Un élément avec ce nom existe déjà." }, { status: 409 });
+    return handleApiError(error);
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    assertSameOrigin(request);
+    const session = await getSession();
+    if (!session) return NextResponse.json({ error: "Authentification requise." }, { status: 401 });
+    if (session.role !== "admin") return NextResponse.json({ error: "Accès réservé à l'Admin." }, { status: 403 });
+    const parsed = catalogDeleteSchema.safeParse(await readJson(request));
+    if (!parsed.success) return NextResponse.json({ error: "Élément à désactiver invalide." }, { status: 422 });
+    const { kind, id } = parsed.data;
+    const scope = session.shopId;
+    if (parsed.data.hard) {
+      const deleted = await db.transaction(async (tx) => {
+        let references = 0;
+        if (kind === "category") {
+          const [result] = await tx.select({ value: count() }).from(stockItems)
+            .where(and(eq(stockItems.shopId, scope), eq(stockItems.categoryId, id)));
+          references = result.value;
+        } else if (kind === "brand") {
+          const [result] = await tx.select({ value: count() }).from(deviceModels)
+            .where(and(eq(deviceModels.shopId, scope), eq(deviceModels.brandId, id)));
+          references = result.value;
+        } else if (kind === "model") {
+          const [result] = await tx.select({ value: count() }).from(stockItems)
+            .where(and(eq(stockItems.shopId, scope), eq(stockItems.modelId, id)));
+          references = result.value;
+        } else {
+          const [movementCount] = await tx.select({ value: count() }).from(stockMovements)
+            .where(and(eq(stockMovements.shopId, scope), eq(stockMovements.stockItemId, id)));
+          const [saleCount] = await tx.select({ value: count() }).from(saleLines)
+            .where(and(eq(saleLines.shopId, scope), eq(saleLines.stockItemId, id)));
+          references = movementCount.value + saleCount.value;
+        }
+        if (references > 0) return "referenced";
+        const table = kind === "category" ? categories
+          : kind === "brand" ? brands
+          : kind === "model" ? deviceModels : stockItems;
+        const [deletedRow] = await tx.delete(table)
+          .where(and(eq(table.id, id), eq(table.shopId, scope)))
+          .returning({ id: table.id });
+        return deletedRow ? "deleted" : "missing";
+      });
+      if (deleted === "referenced") {
+        return NextResponse.json({ error: "Cet élément est utilisé dans l’historique ou le stock. Désactivez-le pour préserver les données." }, { status: 409 });
+      }
+      if (deleted === "missing") return NextResponse.json({ error: "Élément introuvable dans cette boutique." }, { status: 404 });
+      return NextResponse.json({ ok: true, deleted: true });
+    }
+
+    const table = kind === "category" ? categories
+      : kind === "brand" ? brands
+      : kind === "model" ? deviceModels : stockItems;
+    const [updated] = await db.update(table).set({ active: false })
+      .where(and(eq(table.id, id), eq(table.shopId, scope))).returning({ id: table.id });
+    if (!updated) return NextResponse.json({ error: "Élément introuvable dans cette boutique." }, { status: 404 });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "23503") {
+      return NextResponse.json({ error: "Cet élément est maintenant utilisé. Désactivez-le pour préserver l’historique." }, { status: 409 });
+    }
+    return handleApiError(error);
+  }
+}

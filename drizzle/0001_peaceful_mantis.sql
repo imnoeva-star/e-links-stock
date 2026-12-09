@@ -1,0 +1,4 @@
+ALTER TABLE "stock_movements" ADD CONSTRAINT "stock_movements_shop_creator_fk" FOREIGN KEY ("shop_id","created_by") REFERENCES "public"."shop_memberships"("shop_id","user_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "notification_outbox_pending_idx" ON "notification_outbox" USING btree ("shop_id","status","next_attempt_at");--> statement-breakpoint
+CREATE INDEX "sales_shop_created_at_idx" ON "sales" USING btree ("shop_id","created_at");--> statement-breakpoint
+CREATE INDEX "stock_movements_shop_created_at_idx" ON "stock_movements" USING btree ("shop_id","created_at");

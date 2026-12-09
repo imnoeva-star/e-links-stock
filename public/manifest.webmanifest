@@ -1,0 +1,13 @@
+{
+  "name": "E-Links Gestion de stock",
+  "short_name": "E-Links Stock",
+  "description": "Stocks et ventes d'accessoires électroniques.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f8fc",
+  "theme_color": "#f6f8fc",
+  "lang": "fr",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
