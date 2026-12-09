@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: e-links-stock-imnoeva
+    name: e-links-stock
     runtime: node
     plan: free
     buildCommand: npm ci && npm run build
