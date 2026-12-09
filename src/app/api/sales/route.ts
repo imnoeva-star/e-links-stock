@@ -1,4 +1,4 @@
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, gte, lte, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { assertSameOrigin, handleApiError, readJson } from "@/lib/api";
 import { getSession } from "@/lib/auth";
@@ -36,7 +36,7 @@ export async function GET(request: Request) {
     const filters = [
       eq(sales.shopId, session.shopId),
       gte(sales.createdAt, start),
-      sql`${sales.createdAt} <= ${end}`,
+      lte(sales.createdAt, end),
     ];
     if (session.role === "vendor") filters.push(eq(sales.sellerId, session.userId));
 
