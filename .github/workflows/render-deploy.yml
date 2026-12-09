@@ -20,8 +20,8 @@ jobs:
         run: |
           set -eu
           if [ -z "$RENDER_DEPLOY_HOOK" ]; then
-            echo "::warning::Set the RENDER_DEPLOY_HOOK Actions secret to enable deployments."
-            exit 0
+            echo "::error::Set the RENDER_DEPLOY_HOOK Actions secret to enable deployments."
+            exit 1
           fi
           curl --fail-with-body --silent --show-error --max-time 60 \
             -X POST "$RENDER_DEPLOY_HOOK"
