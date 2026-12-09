@@ -21,6 +21,15 @@ import { drainTelegramOutbox, formatSaleAlert } from "@/lib/telegram";
 
 export const runtime = "nodejs";
 
+function isValidDateParameter(value: string | null) {
+  if (value === null) return true;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) &&
+    date.getUTCFullYear() > 0 &&
+    date.toISOString().slice(0, 10) === value;
+}
+
 export async function GET(request: Request) {
   try {
     const session = await getSession();
@@ -28,8 +37,11 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const from = url.searchParams.get("from");
     const to = url.searchParams.get("to");
-    const start = from && /^\d{4}-\d{2}-\d{2}$/.test(from) ? new Date(`${from}T00:00:00.000Z`) : new Date(Date.now() - 7 * 86400000);
-    const end = to && /^\d{4}-\d{2}-\d{2}$/.test(to) ? new Date(`${to}T23:59:59.999Z`) : new Date();
+    if (!isValidDateParameter(from) || !isValidDateParameter(to)) {
+      return NextResponse.json({ error: "Période de recherche invalide." }, { status: 422 });
+    }
+    const start = from === null ? new Date(Date.now() - 7 * 86400000) : new Date(`${from}T00:00:00.000Z`);
+    const end = to === null ? new Date() : new Date(`${to}T23:59:59.999Z`);
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
       return NextResponse.json({ error: "Période de recherche invalide." }, { status: 422 });
     }
