@@ -11,6 +11,15 @@ type TelegramBot = {
   username?: string;
 };
 
+function getSafeNetworkErrorCode(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  if ("code" in error && typeof error.code === "string" && /^[A-Z0-9_]+$/.test(error.code)) {
+    return error.code;
+  }
+  if ("cause" in error) return getSafeNetworkErrorCode(error.cause);
+  return undefined;
+}
+
 export class TelegramApiError extends Error {
   constructor(
     message: string,
@@ -68,7 +77,14 @@ async function callTelegramApi<T>(method: TelegramMethod, body?: Record<string, 
       signal: AbortSignal.timeout(8000),
       cache: "no-store",
     });
-  } catch {
+  } catch (error) {
+    const errorName = error instanceof Error && /^[A-Za-z]+$/.test(error.name) ? error.name : "UnknownError";
+    console.error("[telegram] API transport failure", {
+      method,
+      errorName,
+      causeCode: getSafeNetworkErrorCode(error) ?? null,
+      timeoutMs: 8000,
+    });
     throw new TelegramApiError("Connexion à l'API Telegram impossible.");
   }
 
