@@ -3,6 +3,7 @@ import { z } from "zod";
 const uuid = z.string().uuid();
 const password = z.string().min(10).max(128);
 const name = z.string().trim().min(1).max(120);
+const currency = z.string().trim().transform((value) => value.toUpperCase()).pipe(z.enum(["USD", "CDF", "EUR"]));
 const optionalPrice = z.union([
   z.number().finite().min(0).max(9999999999),
   z.null(),
@@ -13,7 +14,7 @@ export const setupSchema = z.object({
   fullName: name,
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
   password,
-  currency: z.string().trim().regex(/^[A-Za-z]{3}$/).transform((value) => value.toUpperCase()).default("XOF"),
+  currency: currency.default("CDF"),
   timezone: z.string().trim().min(1).max(80).default("Africa/Abidjan"),
 });
 
@@ -78,7 +79,7 @@ export const settingsSchema = z.object({
   ]),
   reportTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
   timezone: z.string().trim().min(1).max(80),
-  currency: z.string().trim().regex(/^[A-Za-z]{3}$/).transform((value) => value.toUpperCase()),
+  currency,
 });
 
 export const memberCreateSchema = z.object({

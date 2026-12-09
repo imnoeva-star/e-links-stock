@@ -28,6 +28,12 @@ type Report = {
 type CatalogData = { categories: Category[]; brands: Brand[]; models: DeviceModel[]; stock: StockItem[] };
 type Page = "overview" | "sales" | "stock" | "catalog" | "reports" | "settings";
 
+const CURRENCIES = [
+  { value: "USD", label: "USD — Dollar américain" },
+  { value: "CDF", label: "CDF — Franc congolais" },
+  { value: "EUR", label: "EUR — Euro" },
+];
+
 async function api<T>(url: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(url, {
     method,
@@ -339,7 +345,7 @@ export default function StockApp() {
             {!setupRequired && loginShops.length > 1 && <label>Boutique<select name="shopId" required defaultValue=""><option value="" disabled>Choisir une boutique</option>{loginShops.map((shop) => <option key={shop.shopId} value={shop.shopId}>{shop.name}</option>)}</select></label>}
             {setupRequired && <>
               <div className="form-row">
-                <label>Devise<input name="currency" defaultValue="XOF" required minLength={3} maxLength={3} /></label>
+                <label>Devise<select name="currency" defaultValue="CDF" required>{CURRENCIES.map((currency) => <option key={currency.value} value={currency.value}>{currency.label}</option>)}</select></label>
                 <label>Fuseau horaire<input name="timezone" defaultValue="Africa/Abidjan" required /></label>
               </div>
             </>}
@@ -487,7 +493,7 @@ export default function StockApp() {
             {session.role === "admin" && settings && <div className="settings-grid">
               <div className="panel"><div className="panel-heading"><div><h3>Préférences de la boutique</h3><p>Les paramètres s'appliquent uniquement à cette boutique.</p></div></div>
                 <form className="form-stack" onSubmit={(event) => submit(event, "/api/settings", "PATCH", readSettings(event))}>
-                  <label>Devise<input name="currency" defaultValue={settings.currency} required minLength={3} maxLength={3} /></label>
+                  <label>Devise<select name="currency" defaultValue={settings.currency} required>{CURRENCIES.map((currency) => <option key={currency.value} value={currency.value}>{currency.label}</option>)}</select></label>
                   <label>Fuseau horaire<input name="timezone" defaultValue={settings.timezone} required /></label>
                   <label>Heure d'envoi du rapport<input name="reportTime" type="time" defaultValue={settings.reportTime} required /></label>
                   <label className="toggle-row"><span><strong>Afficher et enregistrer les prix</strong><small>Désactivez si la boutique ne suit pas les montants.</small></span><input name="pricesEnabled" type="checkbox" defaultChecked={settings.pricesEnabled} /></label>
