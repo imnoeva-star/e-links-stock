@@ -15,8 +15,17 @@ export async function readJson(request: Request): Promise<unknown> {
 export function assertSameOrigin(request: Request) {
   const origin = request.headers.get("origin");
   if (!origin) return;
-  const requestUrl = new URL(request.url);
-  if (new URL(origin).host !== requestUrl.host) {
+  try {
+    const originUrl = new URL(origin);
+    const requestUrl = new URL(request.url);
+    const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+    const requestHost = forwardedHost
+      ? new URL(`${originUrl.protocol}//${forwardedHost}`).host
+      : requestUrl.host;
+    if (originUrl.host !== requestHost) {
+      throw new Error("Origine de requête invalide.");
+    }
+  } catch {
     throw new Error("Origine de requête invalide.");
   }
 }
