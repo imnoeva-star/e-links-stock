@@ -15,15 +15,15 @@ Application indépendante de gestion multi-boutiques pour stocks, ventes, alerte
 4. Lancer l’application : `npm run dev`
 5. Ouvrir `http://localhost:3000` et créer la première boutique et son compte Admin.
 
-Les variables d’environnement sont lues côté serveur. `TELEGRAM_BOT_TOKEN` est facultatif au démarrage ; il est requis pour envoyer les notifications. Configurez le `chat_id` dans **Paramètres**. Le jeton du bot n’est jamais stocké dans la base.
+Les variables d’environnement sont lues côté serveur. `TELEGRAM_BOT_TOKEN` est facultatif au démarrage ; il est requis pour envoyer les notifications. Dans **Paramètres**, l’Admin peut activer le webhook Telegram, ouvrir le bot et envoyer `/start` pour obtenir le Chat ID, puis enregistrer celui-ci et tester l’envoi. Le jeton du bot n’est jamais stocké dans la base.
 
 ## Tâches planifiées
 
-Le workflow GitHub Actions `.github/workflows/daily-reports.yml` appelle `POST /api/cron` toutes les cinq minutes. Définir la variable Actions du dépôt `RENDER_APP_URL` à l’URL Render et le secret Actions `CRON_SECRET` à la même valeur que celle du service Render. Le service vérifie l’heure locale configurée par boutique, génère le rapport quotidien une seule fois et traite les notifications en attente. L’Admin peut aussi déclencher un rapport depuis l’interface.
+Le workflow GitHub Actions `.github/workflows/daily-reports.yml` appelle `POST /api/cron` toutes les cinq minutes sur `https://e-links-stock.onrender.com`. Définir le secret Actions `CRON_SECRET` à la même valeur que la variable `CRON_SECRET` du service Render. Le service vérifie l’heure locale configurée par boutique, génère le rapport quotidien une seule fois et traite les notifications en attente. L’Admin peut aussi déclencher un rapport depuis l’interface ; la réponse indique explicitement si Telegram a envoyé ou non le rapport.
 
 ## Déploiement Render
 
-Le Blueprint `render.yaml` crée un service web gratuit, utilise `/api/health` pour son contrôle de santé et demande les secrets directement dans Render. Le dépôt ne contient aucune valeur de `.env.local`. Le schéma de base déjà initialisé est utilisé au démarrage ; appliquer les migrations localement avec `npm run db:migrate` avant un déploiement qui modifie le schéma.
+Le Blueprint `render.yaml` crée un service web gratuit, utilise `/api/health` pour son contrôle de santé et demande les secrets directement dans Render. Le dépôt ne contient aucune valeur de `.env.local`. Ajouter `TELEGRAM_BOT_TOKEN` dans les variables du service Render pour activer le bot. La connexion et l’envoi de test sont accessibles dans **Paramètres** après connexion comme Admin.
 
 Render est connecté à un autre compte GitHub dans l’espace actuel. Pour déployer sans modifier ce lien, utiliser l’URL du dépôt public lors de la création du Blueprint. Après création du service, ajouter son Deploy Hook au secret GitHub Actions `RENDER_DEPLOY_HOOK` ; le workflow de déploiement déclenchera alors les mises à jour après chaque push sur `main`.
 

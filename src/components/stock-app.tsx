@@ -18,7 +18,16 @@ type Settings = {
   name: string; currency: string; timezone: string; pricesEnabled: boolean;
   telegramChatId: string | null; reportTime: string;
   telegramDelivery?: { status: string; lastError: string | null } | null;
+  telegramConfiguration?: { botConfigured: boolean; destinationConfigured: boolean } | null;
 };
+type TelegramBotLink = { botUsername: string; link: string };
+type TelegramDeliveryResult = {
+  status: string;
+  lastError: string | null;
+  botConfigured: boolean;
+  destinationConfigured: boolean;
+};
+type ActionNotice = { text: string; error?: boolean };
 type Report = {
   reportDate: string; currency: string; salesCount: number; salesTotal: string;
   salesDetail: Array<{ category: string; brand: string; model: string; quantity: number; amount: string }>;
@@ -81,6 +90,7 @@ export default function StockApp() {
   const [catalog, setCatalog] = useState<CatalogData>({ categories: [], brands: [], models: [], stock: [] });
   const [sales, setSales] = useState<Sale[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [telegramBotLink, setTelegramBotLink] = useState<TelegramBotLink | null>(null);
   const [report, setReport] = useState<Report | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [filter, setFilter] = useState("");
@@ -97,11 +107,19 @@ export default function StockApp() {
       const [catalogData, salesData, settingsData] = await Promise.all([
         api<{ categories: Category[]; brands: Brand[]; models: DeviceModel[]; stock: StockItem[] }>("/api/catalog"),
         api<{ sales: Sale[] }>("/api/sales"),
-        api<{ settings: Settings; telegramDelivery: Settings["telegramDelivery"] }>("/api/settings"),
+        api<{
+          settings: Settings;
+          telegramDelivery: Settings["telegramDelivery"];
+          telegramConfiguration: Settings["telegramConfiguration"];
+        }>("/api/settings"),
       ]);
       setCatalog(catalogData);
       setSales(salesData.sales);
-      setSettings({ ...settingsData.settings, telegramDelivery: settingsData.telegramDelivery });
+      setSettings({
+        ...settingsData.settings,
+        telegramDelivery: settingsData.telegramDelivery,
+        telegramConfiguration: settingsData.telegramConfiguration,
+      });
       if (session.role === "admin") {
         const [reportData, memberData] = await Promise.all([
           api<{ report: Report | null }>("/api/reports/daily"),
@@ -186,13 +204,20 @@ export default function StockApp() {
     }
   }
 
-  async function runAction(action: () => Promise<unknown>, successMessage: string, reload = true) {
+  async function runAction<T>(
+    action: () => Promise<T>,
+    successMessage: string | ((result: T) => ActionNotice),
+    reload = true,
+  ) {
     setWorking(true);
     setNotice(null);
     try {
-      await action();
+      const result = await action();
       if (reload) await loadWorkspace();
-      setNotice({ text: successMessage, error: false });
+      const notice = typeof successMessage === "function"
+        ? successMessage(result)
+        : { text: successMessage };
+      setNotice({ text: notice.text, error: notice.error ?? false });
     } catch (error) {
       showError(error);
     } finally {
@@ -474,7 +499,18 @@ export default function StockApp() {
           </section>}
 
           {page === "reports" && <section className="page-section">
-            <PageHeading eyebrow="ANALYSE" title="Rapports & alertes" subtitle="Récapitulatif des ventes et état du stock de votre boutique." action={<button className="button button-primary" disabled={working} onClick={() => void runAction(() => api("/api/reports/daily", "POST", {}), "Rapport généré. Envoi Telegram en cours.")}>↗ Envoyer le rapport du jour</button>} />
+            <PageHeading eyebrow="ANALYSE" title="Rapports & alertes" subtitle="Récapitulatif des ventes et état du stock de votre boutique." action={<button className="button button-primary" disabled={working} onClick={() => void runAction(
+              () => api<{ telegramDelivery: TelegramDeliveryResult }>("/api/reports/daily", "POST", {}),
+              ({ telegramDelivery }) => {
+                if (telegramDelivery.status === "sent") return { text: "Rapport du jour envoyé via Telegram." };
+                if (!telegramDelivery.botConfigured) return { text: "Rapport généré, mais TELEGRAM_BOT_TOKEN manque dans les variables Render.", error: true };
+                if (!telegramDelivery.destinationConfigured) return { text: "Rapport généré, mais aucun chat Telegram n'est lié à cette boutique.", error: true };
+                return {
+                  text: `Rapport généré, mais l'envoi Telegram est ${telegramDelivery.status}.${telegramDelivery.lastError ? ` ${telegramDelivery.lastError}` : ""}`,
+                  error: true,
+                };
+              },
+            )}>↗ Envoyer le rapport du jour</button>} />
             <div className="report-kpis">
               <Metric label="Ventes du rapport" value={report?.salesCount ?? 0} detail={report?.reportDate ?? "Aucun rapport généré"} icon="↗" />
               <Metric label="Montant des ventes" value={money(report?.salesTotal, report?.currency ?? settings?.currency ?? "XOF")} detail="Pour la journée du rapport" icon="◈" />
@@ -501,11 +537,43 @@ export default function StockApp() {
                   <button className="button button-primary" disabled={working}>Enregistrer les paramètres</button>
                 </form>
                 <p className="secure-note"><span>i</span> Le jeton du bot est conservé côté serveur dans TELEGRAM_BOT_TOKEN.</p>
-                {!settings.telegramChatId && <p className="telegram-status telegram-status-muted">Ajoutez le chat ID et configurez TELEGRAM_BOT_TOKEN pour activer les alertes.</p>}
+                {!settings.telegramConfiguration?.botConfigured && <p className="telegram-status telegram-status-error">TELEGRAM_BOT_TOKEN n'est pas configuré dans les variables d'environnement Render.</p>}
+                {settings.telegramConfiguration?.botConfigured && !settings.telegramChatId && <p className="telegram-status telegram-status-muted">Activez le bot ci-dessous, envoyez /start et copiez le Chat ID qu'il vous répondra.</p>}
                 {settings.telegramDelivery && <p className={`telegram-status ${settings.telegramDelivery.status === "failed" ? "telegram-status-error" : ""}`}>
                   {settings.telegramDelivery.status === "failed"
                     ? `Dernier envoi échoué : ${settings.telegramDelivery.lastError ?? "consultez les journaux serveur."}`
                     : "Une notification est en attente d’envoi ; l’ordonnanceur la retentera."}
+                </p>}
+                <div className="telegram-actions">
+                  <button
+                    className="button button-secondary"
+                    disabled={working || !settings.telegramConfiguration?.botConfigured}
+                    onClick={() => void runAction(
+                      async () => {
+                        const connection = await api<TelegramBotLink>("/api/telegram/connect", "POST", {});
+                        setTelegramBotLink(connection);
+                        return connection;
+                      },
+                      "Bot activé. Ouvrez le lien Telegram et envoyez /start.",
+                      false,
+                    )}
+                  >
+                    Activer le bot et obtenir le lien
+                  </button>
+                  <button
+                    className="button button-secondary"
+                    disabled={working || !settings.telegramConfiguration?.botConfigured || !settings.telegramChatId}
+                    onClick={() => void runAction(
+                      () => api<{ botUsername: string | null }>("/api/telegram/test", "POST", {}),
+                      ({ botUsername }) => ({ text: `Message de test envoyé${botUsername ? ` par @${botUsername}` : ""}.` }),
+                      false,
+                    )}
+                  >
+                    Tester Telegram
+                  </button>
+                </div>
+                {telegramBotLink && <p className="telegram-status telegram-link-note">
+                  Ouvrez <a href={telegramBotLink.link} target="_blank" rel="noopener noreferrer">@{telegramBotLink.botUsername}</a> dans Telegram, puis envoyez /start. Dans un groupe, ajoutez le bot puis envoyez /start@{telegramBotLink.botUsername}. Il vous donnera le Chat ID à enregistrer ci-dessus.
                 </p>}
               </div>
               <div className="panel"><div className="panel-heading"><div><h3>Utilisateurs & rôles</h3><p>Accès Admin ou Vendeur à cette boutique.</p></div></div>

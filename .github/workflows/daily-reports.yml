@@ -15,12 +15,12 @@ jobs:
     steps:
       - name: Process scheduled reports and pending alerts
         env:
-          APP_URL: ${{ vars.RENDER_APP_URL }}
+          APP_URL: https://e-links-stock.onrender.com
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           set -eu
-          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
-            echo "Configure the RENDER_APP_URL repository variable and CRON_SECRET Actions secret."
+          if [ -z "$CRON_SECRET" ]; then
+            echo "Configure the CRON_SECRET Actions secret with the same value as the Render service."
             exit 1
           fi
           curl --fail-with-body --silent --show-error --max-time 90 \

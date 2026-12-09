@@ -4,6 +4,7 @@ import { assertSameOrigin, handleApiError, readJson } from "@/lib/api";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { notificationOutbox, shopSettings, shops } from "@/lib/db/schema";
+import { drainTelegramOutbox } from "@/lib/telegram";
 import { settingsSchema } from "@/lib/validation";
 
 export const runtime = "nodejs";
@@ -27,6 +28,7 @@ export async function GET() {
       return NextResponse.json({
         settings: shop ? { ...shop, telegramChatId: null, reportTime: "20:00" } : null,
         telegramDelivery: null,
+        telegramConfiguration: null,
       });
     }
     const [delivery] = await db.select({
@@ -40,7 +42,14 @@ export async function GET() {
       ))
       .orderBy(desc(notificationOutbox.createdAt))
       .limit(1);
-    return NextResponse.json({ settings: shop, telegramDelivery: delivery ?? null });
+    return NextResponse.json({
+      settings: shop,
+      telegramDelivery: delivery ?? null,
+      telegramConfiguration: {
+        botConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim()),
+        destinationConfigured: Boolean(shop?.telegramChatId),
+      },
+    });
   } catch (error) {
     return handleApiError(error);
   }
@@ -83,6 +92,14 @@ export async function PATCH(request: Request) {
         eq(notificationOutbox.status, "failed"),
       ));
     });
+    try {
+      await drainTelegramOutbox(session.shopId, 5);
+    } catch (error) {
+      console.error("[telegram] outbox drain after settings update failed", {
+        shopId: session.shopId,
+        error: error instanceof Error ? error.message : "Erreur inconnue.",
+      });
+    }
     return NextResponse.json({ ok: true });
   } catch (error) {
     return handleApiError(error);

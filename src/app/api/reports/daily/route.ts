@@ -12,6 +12,7 @@ import {
   notificationOutbox,
   saleLines,
   sales,
+  shopSettings,
   shops,
   stockItems,
   stockMovements,
@@ -189,23 +190,42 @@ export async function POST(request: Request) {
       }).onConflictDoNothing();
     });
 
+    let deliveryProcessingFailed = false;
     try {
       await drainTelegramOutbox(shopId, 10);
-      const [notification] = await db.select({ status: notificationOutbox.status })
-        .from(notificationOutbox)
-        .where(and(
-          eq(notificationOutbox.shopId, shopId),
-          eq(notificationOutbox.dedupeKey, reportDedupeKey),
-        )).limit(1);
-      if (notification?.status === "sent") {
-        await db.update(dailyReports).set({ sentAt: new Date() })
-          .where(and(eq(dailyReports.shopId, shopId), eq(dailyReports.reportDate, reportDate)));
-      }
     } catch (error) {
-      console.error("Could not deliver daily report", error);
+      deliveryProcessingFailed = true;
+      console.error("[telegram] could not process daily report notification", {
+        shopId,
+        error: error instanceof Error ? error.message : "Erreur inconnue.",
+      });
+    }
+    const [notification] = await db.select({
+      status: notificationOutbox.status,
+      lastError: notificationOutbox.lastError,
+    })
+      .from(notificationOutbox)
+      .where(and(
+        eq(notificationOutbox.shopId, shopId),
+        eq(notificationOutbox.dedupeKey, reportDedupeKey),
+      )).limit(1);
+    if (notification?.status === "sent") {
+      await db.update(dailyReports).set({ sentAt: new Date() })
+        .where(and(eq(dailyReports.shopId, shopId), eq(dailyReports.reportDate, reportDate)));
     }
 
-    return NextResponse.json({ report: payload });
+    const [telegramSettings] = await db.select({ chatId: shopSettings.telegramChatId })
+      .from(shopSettings).where(eq(shopSettings.shopId, shopId)).limit(1);
+    return NextResponse.json({
+      report: payload,
+      telegramDelivery: {
+        status: notification?.status ?? "pending",
+        lastError: notification?.lastError
+          ?? (deliveryProcessingFailed ? "Traitement impossible; consultez les journaux serveur." : null),
+        botConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim()),
+        destinationConfigured: Boolean(telegramSettings?.chatId),
+      },
+    });
   } catch (error) {
     return handleApiError(error);
   }

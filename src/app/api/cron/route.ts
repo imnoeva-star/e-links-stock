@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
-import { handleApiError } from "@/lib/api";
+import { getPublicOrigin, handleApiError } from "@/lib/api";
 import { db } from "@/lib/db";
 import { dailyReports, shopSettings, shops } from "@/lib/db/schema";
 import { drainTelegramOutbox } from "@/lib/telegram";
@@ -48,7 +48,7 @@ export async function POST(request: Request) {
       .innerJoin(shopSettings, eq(shopSettings.shopId, shops.id))
       .where(eq(shops.active, true));
 
-    const origin = new URL(request.url).origin;
+    const origin = getPublicOrigin(request);
     let reportsQueued = 0;
     for (const shop of shopsToCheck) {
       try {
@@ -71,8 +71,7 @@ export async function POST(request: Request) {
             cache: "no-store",
           });
           if (!response.ok) {
-            const text = await response.text();
-            console.error("Scheduled daily report failed", { shopId: shop.shopId, status: response.status, response: text.slice(0, 300) });
+            console.error("[cron] scheduled daily report failed", { shopId: shop.shopId, status: response.status });
           } else {
             reportsQueued += 1;
           }
@@ -86,6 +85,7 @@ export async function POST(request: Request) {
       }
     }
 
+    console.info("[cron] processing complete", { reportsQueued, shopsChecked: shopsToCheck.length });
     return NextResponse.json({ ok: true, reportsQueued, shopsChecked: shopsToCheck.length });
   } catch (error) {
     return handleApiError(error);

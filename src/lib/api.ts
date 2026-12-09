@@ -30,6 +30,19 @@ export function assertSameOrigin(request: Request) {
   }
 }
 
+export function getPublicOrigin(request: Request) {
+  const renderUrl = process.env.RENDER_EXTERNAL_URL;
+  if (renderUrl) return new URL(renderUrl).origin;
+
+  const requestUrl = new URL(request.url);
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  if (!forwardedHost) return requestUrl.origin;
+
+  const forwardedProtocol = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const protocol = forwardedProtocol || requestUrl.protocol.slice(0, -1);
+  return new URL(`${protocol}://${forwardedHost}`).origin;
+}
+
 export function handleApiError(error: unknown) {
   if (error instanceof Error) {
     if (error.message.includes("DATABASE_URL") || error.message.includes("SESSION_SECRET")) {

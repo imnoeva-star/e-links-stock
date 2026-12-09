@@ -183,6 +183,8 @@ input, select { color: var(--ink); }
 .telegram-status { margin: 8px 0 0; color: #aa782d; font-size: 9px; line-height: 1.5; }
 .telegram-status-muted { color: #929eaf; }
 .telegram-status-error { color: #b94f58; }
+.telegram-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 15px; }
+.telegram-link-note a { color: #526dd1; font-weight: 700; }
 .sale-summary { align-self: start; padding: 23px; background: linear-gradient(155deg, #fff, #fafbff); }
 .sale-summary h3 { margin: 8px 0 3px; color: #334159; font: 800 32px Manrope, sans-serif; letter-spacing: -.04em; }
 .sale-summary h3 span { color: #a1aabc; font: 500 11px "DM Sans", sans-serif; letter-spacing: 0; }

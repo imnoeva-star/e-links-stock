@@ -1,6 +1,26 @@
-import { and, eq, lte, sql } from "drizzle-orm";
+import { and, eq, lte } from "drizzle-orm";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "@/lib/db";
 import { dailyReports, notificationOutbox, shopSettings } from "@/lib/db/schema";
+
+type TelegramMethod = "getMe" | "sendMessage" | "setWebhook";
+
+type TelegramBot = {
+  id: number;
+  is_bot: boolean;
+  username?: string;
+};
+
+export class TelegramApiError extends Error {
+  constructor(
+    message: string,
+    readonly statusCode = 502,
+    readonly telegramErrorCode: number | null = null,
+  ) {
+    super(message);
+    this.name = "TelegramApiError";
+  }
+}
 
 export type SaleAlert = {
   model: string;
@@ -29,14 +49,100 @@ export function formatSaleAlert(alert: SaleAlert) {
   return message;
 }
 
+function getBotToken() {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!token) {
+    throw new TelegramApiError("TELEGRAM_BOT_TOKEN n'est pas configuré sur Render.", 503);
+  }
+  return token;
+}
+
+async function callTelegramApi<T>(method: TelegramMethod, body?: Record<string, unknown>): Promise<T> {
+  const token = getBotToken();
+  let response: Response;
+  try {
+    response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+      signal: AbortSignal.timeout(8000),
+      cache: "no-store",
+    });
+  } catch {
+    throw new TelegramApiError("Connexion à l'API Telegram impossible.");
+  }
+
+  const payload: unknown = await response.json().catch(() => null);
+  if (!payload || typeof payload !== "object") {
+    throw new TelegramApiError(`Réponse Telegram invalide (HTTP ${response.status}).`);
+  }
+
+  const result = payload as {
+    ok?: unknown;
+    result?: unknown;
+    description?: unknown;
+    error_code?: unknown;
+  };
+  const errorCode = typeof result.error_code === "number" ? result.error_code : null;
+  if (!response.ok || result.ok !== true) {
+    const description = typeof result.description === "string"
+      ? result.description.slice(0, 300)
+      : "la requête a été refusée.";
+    throw new TelegramApiError(
+      `Telegram ${method} a échoué (HTTP ${response.status}) : ${description}`,
+      502,
+      errorCode,
+    );
+  }
+  return result.result as T;
+}
+
+export function getTelegramWebhookSecret() {
+  return createHmac("sha256", getBotToken()).update("e-links-telegram-webhook-v1").digest("hex");
+}
+
+export function verifyTelegramWebhookSecret(provided: string | null) {
+  if (!provided) return false;
+  let expected: string;
+  try {
+    expected = getTelegramWebhookSecret();
+  } catch {
+    return false;
+  }
+  const expectedBuffer = Buffer.from(expected);
+  const providedBuffer = Buffer.from(provided);
+  return expectedBuffer.length === providedBuffer.length && timingSafeEqual(expectedBuffer, providedBuffer);
+}
+
+export async function getTelegramBot() {
+  return callTelegramApi<TelegramBot>("getMe");
+}
+
+export async function configureTelegramWebhook(url: string) {
+  return callTelegramApi<boolean>("setWebhook", {
+    url,
+    secret_token: getTelegramWebhookSecret(),
+    allowed_updates: ["message"],
+  });
+}
+
+export async function sendTelegramMessage(chatId: string, text: string) {
+  return callTelegramApi("sendMessage", { chat_id: chatId, text });
+}
+
 export async function drainTelegramOutbox(shopId: string, limit = 10) {
-  const token = process.env.TELEGRAM_BOT_TOKEN;
-  if (!token) return;
+  if (!process.env.TELEGRAM_BOT_TOKEN?.trim()) {
+    console.warn("[telegram] outbox skipped", { shopId, reason: "bot_token_missing" });
+    return;
+  }
 
   const settings = await db.select({ chatId: shopSettings.telegramChatId })
     .from(shopSettings).where(eq(shopSettings.shopId, shopId)).limit(1);
   const chatId = settings[0]?.chatId;
-  if (!chatId) return;
+  if (!chatId) {
+    console.warn("[telegram] outbox skipped", { shopId, reason: "chat_id_missing" });
+    return;
+  }
 
   await db.update(notificationOutbox).set({ status: "pending" })
     .where(and(
@@ -69,14 +175,7 @@ export async function drainTelegramOutbox(shopId: string, limit = 10) {
       const payload = message.payload as { message?: unknown };
       if (typeof payload.message !== "string") throw new Error("Contenu de notification invalide.");
 
-      const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat_id: chatId, text: payload.message }),
-        signal: AbortSignal.timeout(8000),
-        cache: "no-store",
-      });
-      if (!response.ok) throw new Error(`Telegram a répondu HTTP ${response.status}.`);
+      await sendTelegramMessage(chatId, payload.message);
 
       await db.update(notificationOutbox).set({
         status: "sent",
@@ -97,13 +196,28 @@ export async function drainTelegramOutbox(shopId: string, limit = 10) {
             ));
         }
       }
+      console.info("[telegram] delivery succeeded", {
+        shopId,
+        outboxId: message.id,
+        kind: message.kind,
+      });
     } catch (error) {
       const attempts = message.attempts + 1;
       const delayMinutes = Math.min(60, 2 ** Math.min(attempts, 6));
       const errorText = error instanceof Error ? error.message.slice(0, 500) : "Erreur d'envoi inconnue.";
-      console.error("Telegram notification delivery failed", { outboxId: message.id, error: errorText });
+      const errorCode = error instanceof TelegramApiError ? error.telegramErrorCode : null;
+      const permanentFailure = errorCode !== null && errorCode >= 400 && errorCode < 500 && errorCode !== 429;
+      const failed = permanentFailure || attempts >= 8;
+      console.error("[telegram] delivery failed", {
+        shopId,
+        outboxId: message.id,
+        kind: message.kind,
+        attempt: attempts,
+        status: failed ? "failed" : "retry_pending",
+        error: errorText,
+      });
       await db.update(notificationOutbox).set({
-        status: attempts >= 8 ? "failed" : "pending",
+        status: failed ? "failed" : "pending",
         attempts,
         nextAttemptAt: new Date(Date.now() + delayMinutes * 60_000),
         lastError: errorText,
