@@ -1,9 +1,10 @@
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { assertSameOrigin, handleApiError, readJson } from "@/lib/api";
-import { createSession, verifyPassword } from "@/lib/auth";
+import { clearPlatformSession, createSession, verifyPassword } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { shopMemberships, shops, users } from "@/lib/db/schema";
+import { shopMemberships, shopSubscriptions, shops, users } from "@/lib/db/schema";
+import { getSubscriptionAccess } from "@/lib/subscriptions";
 import { loginSchema } from "@/lib/validation";
 
 export const runtime = "nodejs";
@@ -49,6 +50,22 @@ export async function POST(request: Request) {
     }
     if (!membership) return NextResponse.json({ error: "Boutique invalide pour ce compte." }, { status: 401 });
 
+    const [subscription] = await db.select({
+      status: shopSubscriptions.status,
+      startsAt: shopSubscriptions.startsAt,
+      expiresAt: shopSubscriptions.expiresAt,
+      graceDays: shopSubscriptions.graceDays,
+    }).from(shopSubscriptions)
+      .where(eq(shopSubscriptions.shopId, membership.shopId))
+      .orderBy(desc(shopSubscriptions.createdAt))
+      .limit(1);
+    if (!subscription || !getSubscriptionAccess(subscription).allowed) {
+      return NextResponse.json({
+        error: "L’abonnement de cette boutique a expiré ou a été suspendu. Contactez E-Links pour rétablir l’accès.",
+      }, { status: 402 });
+    }
+
+    await clearPlatformSession();
     await createSession(membership.userId, membership.shopId);
     return NextResponse.json({
       session: { userId: membership.userId, shopId: membership.shopId, fullName: membership.fullName, role: membership.role },

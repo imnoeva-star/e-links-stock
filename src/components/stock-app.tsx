@@ -1,23 +1,25 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import PlatformConsole from "@/components/platform-console";
 
-type Session = { userId: string; shopId: string; fullName: string; role: "admin" | "vendor" };
+type Session = { userId: string; shopId: string; fullName: string; email: string; role: "admin" | "vendor" };
+type PlatformSession = { userId: string; fullName: string; email: string };
 type Category = { id: string; name: string; active: boolean };
 type Brand = { id: string; name: string; active: boolean };
 type DeviceModel = { id: string; brandId: string; brandName: string; name: string; active: boolean };
 type StockItem = {
-  id: string; categoryId: string; modelId: string; quantity: number; unitPrice: string | null;
+  id: string; categoryId: string; modelId: string; quantity: number; unitPrice: string | null; currency: string;
   lowStockThreshold: number; active: boolean; categoryName: string; brandName: string; modelName: string;
 };
-type Sale = { id: string; createdAt: string; totalAmount: string; sellerName: string; lines: SaleLine[] };
-type SaleLine = { category: string; brand: string; model: string; quantity: number; unitPrice: string | null; lineTotal: string | null };
+type Sale = { id: string; createdAt: string; totalAmount: string; currency: string; sellerName: string; lines: SaleLine[] };
+type SaleLine = { category: string; brand: string; model: string; quantity: number; unitPrice: string | null; lineTotal: string | null; currency: string };
 type Member = { id: string; fullName: string; email: string; role: "admin" | "vendor"; active: boolean };
 type ShopOption = { shopId: string; name: string };
 type Settings = {
   name: string; currency: string; timezone: string; pricesEnabled: boolean;
   telegramChatId: string | null; reportTime: string;
-  telegramDelivery?: { status: string; lastError: string | null } | null;
+  telegramDelivery?: { status: string; lastError: string | null; kind?: string; sentAt?: string | null; createdAt?: string | null } | null;
   telegramConfiguration?: { botConfigured: boolean; destinationConfigured: boolean } | null;
 };
 type TelegramBotLink = { botUsername: string; link: string };
@@ -30,12 +32,29 @@ type TelegramDeliveryResult = {
 type ActionNotice = { text: string; error?: boolean };
 type Report = {
   reportDate: string; currency: string; salesCount: number; salesTotal: string;
-  salesDetail: Array<{ category: string; brand: string; model: string; quantity: number; amount: string }>;
+  currencyTotals?: Array<{ currency: string; salesCount: number; salesTotal: string }>;
+  salesDetail: Array<{ category: string; brand: string; model: string; quantity: number; amount: string; currency?: string }>;
   stock: Array<{ id: string; category: string; brand: string; model: string; quantity: number; threshold: number; startOfDay: number; addedToday: number }>;
   urgentItems: Array<{ category: string; brand: string; model: string; quantity: number; threshold: number }>;
 };
 type CatalogData = { categories: Category[]; brands: Brand[]; models: DeviceModel[]; stock: StockItem[] };
-type Page = "overview" | "sales" | "stock" | "catalog" | "reports" | "settings";
+type AnalyticsPeriod = "day" | "week" | "month" | "year";
+type AnalyticsData = {
+  period: AnalyticsPeriod;
+  anchorDate: string;
+  rangeStart: string;
+  rangeEnd: string;
+  timezone: string;
+  currencyTotals: Array<{ currency: string; salesCount: number; salesTotal: string; unitsSold: number }>;
+  series: Array<{ bucket: string; currency: string; salesCount: number; salesTotal: string }>;
+  topItems: Array<{ category: string; brand: string; model: string; currency: string; salesCount: number; unitsSold: number; salesTotal: string }>;
+};
+type Page = "overview" | "sales" | "stock" | "catalog" | "reports" | "analytics" | "settings";
+
+function isPage(value: unknown): value is Page {
+  return value === "overview" || value === "sales" || value === "stock" ||
+    value === "catalog" || value === "reports" || value === "analytics" || value === "settings";
+}
 
 const CURRENCIES = [
   { value: "USD", label: "USD — Dollar américain" },
@@ -63,6 +82,27 @@ function money(value: string | number | null | undefined, currency: string) {
   return new Intl.NumberFormat("fr-FR", { style: "currency", currency, maximumFractionDigits: 2 }).format(number);
 }
 
+function formatCurrencyTotals(sales: Sale[], pricesEnabled: boolean, emptyCurrency = "CDF") {
+  if (!pricesEnabled) return "Masqué";
+  const totals = new Map<string, number>();
+  for (const sale of sales) {
+    totals.set(sale.currency, (totals.get(sale.currency) ?? 0) + Number(sale.totalAmount || 0));
+  }
+  if (!totals.size) return money(0, emptyCurrency);
+  return <span className="currency-total-list">{Array.from(totals.entries())
+    .map(([currency, total]) => <span key={currency}>{money(total, currency)}</span>)}</span>;
+}
+
+function formatReportTotals(report: Report | null, defaultCurrency: string) {
+  if (!report) return money(0, defaultCurrency);
+  if (report.currencyTotals?.length) {
+    return report.currencyTotals
+      .map((total) => money(total.salesTotal, total.currency))
+      .join(" · ");
+  }
+  return money(report.salesTotal, report.currency || defaultCurrency);
+}
+
 function initials(name: string) {
   return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("");
 }
@@ -80,13 +120,19 @@ function dateKeyInZone(date: Date, timezone: string) {
 
 export default function StockApp() {
   const introRef = useRef<ELinksIntroElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
+  const historyKeyRef = useRef<string | null>(null);
   const [introDone, setIntroDone] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
-  const [setupRequired, setSetupRequired] = useState(false);
+  const [platformSession, setPlatformSession] = useState<PlatformSession | null>(null);
+  const [authMode, setAuthMode] = useState<"login" | "signup" | "verify" | "platform">("login");
+  const [verificationEmail, setVerificationEmail] = useState("");
   const [loginShops, setLoginShops] = useState<ShopOption[]>([]);
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
   const [page, setPage] = useState<Page>("overview");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [catalog, setCatalog] = useState<CatalogData>({ categories: [], brands: [], models: [], stock: [] });
   const [sales, setSales] = useState<Sale[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -94,12 +140,42 @@ export default function StockApp() {
   const [report, setReport] = useState<Report | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [filter, setFilter] = useState("");
+  const [saleItemId, setSaleItemId] = useState("");
+  const [saleQuantity, setSaleQuantity] = useState("1");
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [working, setWorking] = useState(false);
+  const [passwordVisible, setPasswordVisible] = useState(false);
 
   const showError = useCallback((error: unknown) => {
     setNotice({ text: error instanceof Error ? error.message : "Une erreur est survenue.", error: true });
   }, []);
+
+  const navigateTo = useCallback((nextPage: Page) => {
+    if (nextPage !== page && historyKeyRef.current) {
+      const currentIndex = Number(window.history.state?.eLinksHistoryIndex) || 0;
+      window.history.pushState({
+        ...(window.history.state ?? {}),
+        eLinksPage: nextPage,
+        eLinksHistoryKey: historyKeyRef.current,
+        eLinksHistoryIndex: currentIndex + 1,
+      }, "", window.location.href);
+    }
+    setPage(nextPage);
+    setMobileMenuOpen(false);
+  }, [page]);
+
+  function goBack() {
+    const historyState = window.history.state;
+    if (
+      historyKeyRef.current &&
+      historyState?.eLinksHistoryKey === historyKeyRef.current &&
+      Number(historyState.eLinksHistoryIndex) > 0
+    ) {
+      window.history.back();
+    } else {
+      navigateTo("overview");
+    }
+  }
 
   const loadWorkspace = useCallback(async () => {
     if (!session) return;
@@ -137,15 +213,25 @@ export default function StockApp() {
 
   useEffect(() => {
     let active = true;
-    const completeIntro = () => setIntroDone(true);
+    let welcomeName = "";
+    let fallbackTimer: number | null = null;
+    const completeIntro = () => {
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      setIntroDone(true);
+    };
     const intro = introRef.current;
     intro?.addEventListener("complete", completeIntro);
 
-    api<{ session: Session | null; setupRequired: boolean }>("/api/session")
-      .then((result) => {
+    Promise.all([
+      api<{ session: Session | null; setupRequired: boolean }>("/api/session"),
+      api<{ platformSession: PlatformSession | null }>("/api/platform/session"),
+    ])
+      .then(([result, platformResult]) => {
         if (!active) return;
+        welcomeName = result.session?.fullName.trim().split(/\s+/)[0] ?? "";
         setSession(result.session);
-        setSetupRequired(result.setupRequired);
+        setPlatformSession(platformResult.platformSession);
+        if (result.setupRequired) setAuthMode("signup");
       })
       .catch((error: unknown) => {
         if (active) {
@@ -156,9 +242,10 @@ export default function StockApp() {
         if (!active) return;
         setBooting(false);
         window.setTimeout(() => {
+          if (!active) return;
           if (introRef.current?.playWelcome) {
-            void introRef.current.playWelcome();
-            window.setTimeout(completeIntro, 3000);
+            fallbackTimer = window.setTimeout(completeIntro, 8000);
+            void introRef.current.playWelcome(welcomeName);
           } else {
             completeIntro();
           }
@@ -167,6 +254,7 @@ export default function StockApp() {
 
     return () => {
       active = false;
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
       intro?.removeEventListener("complete", completeIntro);
     };
   }, [showError]);
@@ -175,6 +263,48 @@ export default function StockApp() {
     if (session) void loadWorkspace();
   }, [session, loadWorkspace]);
 
+  useEffect(() => {
+    if (!session) {
+      historyKeyRef.current = null;
+      return;
+    }
+    const historyKey = crypto.randomUUID();
+    historyKeyRef.current = historyKey;
+    window.history.replaceState({
+      ...(window.history.state ?? {}),
+      eLinksPage: page,
+      eLinksHistoryKey: historyKey,
+      eLinksHistoryIndex: 0,
+    }, "", window.location.href);
+    const restorePage = (event: PopStateEvent) => {
+      const state = event.state as { eLinksPage?: unknown; eLinksHistoryKey?: unknown } | null;
+      if (state?.eLinksHistoryKey !== historyKey || !isPage(state.eLinksPage)) return;
+      setPage(state.eLinksPage);
+      setMobileMenuOpen(false);
+    };
+    window.addEventListener("popstate", restorePage);
+    return () => window.removeEventListener("popstate", restorePage);
+  }, [session]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = window.setTimeout(() => setNotice(null), notice.error ? 1200 : 3200);
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileMenuOpen(false);
+    };
+    drawerRef.current?.querySelector<HTMLButtonElement>(".drawer-close")?.focus();
+    window.addEventListener("keydown", closeOnEscape);
+    return () => {
+      window.removeEventListener("keydown", closeOnEscape);
+      menuTriggerRef.current?.focus();
+    };
+  }, [mobileMenuOpen]);
+
   const activeStock = useMemo(() => catalog.stock.filter((item) => item.active), [catalog.stock]);
   const filteredStock = useMemo(() => {
     const query = filter.trim().toLocaleLowerCase("fr");
@@ -182,12 +312,33 @@ export default function StockApp() {
     return activeStock.filter((item) =>
       `${item.brandName} ${item.modelName} ${item.categoryName}`.toLocaleLowerCase("fr").includes(query));
   }, [activeStock, filter]);
+  const groupedSaleItems = useMemo(() => {
+    const groups = new Map<string, StockItem[]>();
+    const availableItems = filteredStock.filter((item) => item.quantity > 0).sort((a, b) =>
+      a.categoryName.localeCompare(b.categoryName, "fr") ||
+      a.brandName.localeCompare(b.brandName, "fr") ||
+      a.modelName.localeCompare(b.modelName, "fr"));
+    for (const item of availableItems) {
+      const group = groups.get(item.categoryName) ?? [];
+      group.push(item);
+      groups.set(item.categoryName, group);
+    }
+    return Array.from(groups.entries());
+  }, [filteredStock]);
   const lowStock = activeStock.filter((item) => item.quantity <= item.lowStockThreshold);
+  const unitsAvailable = activeStock.reduce((sum, item) => sum + item.quantity, 0);
+  const selectedSaleItem = activeStock.find((item) => item.id === saleItemId);
+  const saleQuantityValue = Number(saleQuantity);
+  const saleQuantityValid = Number.isInteger(saleQuantityValue) &&
+    saleQuantityValue > 0 &&
+    Boolean(selectedSaleItem) &&
+    saleQuantityValue <= (selectedSaleItem?.quantity ?? 0);
+  const reportSalesDetail = Array.isArray(report?.salesDetail) ? report.salesDetail : [];
+  const reportStock = Array.isArray(report?.stock) ? report.stock : [];
+  const reportUrgentItems = Array.isArray(report?.urgentItems) ? report.urgentItems : [];
   const shopTimezone = settings?.timezone ?? "UTC";
   const todayKey = dateKeyInZone(new Date(), shopTimezone);
   const todaySales = sales.filter((sale) => dateKeyInZone(new Date(sale.createdAt), shopTimezone) === todayKey);
-  const todayTotal = todaySales.reduce((sum, sale) => sum + Number(sale.totalAmount || 0), 0);
-
   async function submit(event: FormEvent<HTMLFormElement>, url: string, method: string, body: unknown, after?: () => void) {
     event.preventDefault();
     setWorking(true);
@@ -208,7 +359,7 @@ export default function StockApp() {
     action: () => Promise<T>,
     successMessage: string | ((result: T) => ActionNotice),
     reload = true,
-  ) {
+  ): Promise<boolean> {
     setWorking(true);
     setNotice(null);
     try {
@@ -218,31 +369,62 @@ export default function StockApp() {
         ? successMessage(result)
         : { text: successMessage };
       setNotice({ text: notice.text, error: notice.error ?? false });
+      return true;
     } catch (error) {
       showError(error);
+      return false;
     } finally {
       setWorking(false);
     }
   }
 
-  async function loginOrSetup(event: FormEvent<HTMLFormElement>) {
+  async function submitAuthentication(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const endpoint = setupRequired ? "/api/setup" : "/api/login";
-    const body = setupRequired
-      ? {
+    setWorking(true);
+    setNotice(null);
+    try {
+      if (authMode === "signup") {
+        const response = await api<{ verificationRequired: boolean }>("/api/signup", "POST", {
           shopName: form.get("shopName"),
           fullName: form.get("fullName"),
           email: form.get("email"),
           password: form.get("password"),
           currency: form.get("currency"),
           timezone: form.get("timezone"),
+        });
+        if (response.verificationRequired) {
+          setVerificationEmail(String(form.get("email") ?? ""));
+          setAuthMode("verify");
+          setNotice({ text: "Code de confirmation envoyé par e-mail.", error: false });
         }
-      : { email: form.get("email"), password: form.get("password"), shopId: form.get("shopId") || undefined };
-    setWorking(true);
-    setNotice(null);
-    try {
-      const loginResult = await api<{ chooseShop?: boolean; shops?: ShopOption[] }>(endpoint, "POST", body);
+        return;
+      }
+      if (authMode === "verify") {
+        await api("/api/signup/verify", "POST", {
+          email: verificationEmail,
+          code: form.get("code"),
+        });
+        const result = await api<{ session: Session | null; setupRequired: boolean }>("/api/session");
+        setSession(result.session);
+        setPlatformSession(null);
+        setNotice({ text: "Boutique confirmée. Bienvenue dans E-Links !", error: false });
+        return;
+      }
+
+      const body = { email: form.get("email"), password: form.get("password") };
+      if (authMode === "platform") {
+        await api("/api/platform/login", "POST", body);
+        const result = await api<{ platformSession: PlatformSession | null }>("/api/platform/session");
+        setPlatformSession(result.platformSession);
+        setSession(null);
+        return;
+      }
+
+      const loginResult = await api<{ chooseShop?: boolean; shops?: ShopOption[] }>("/api/login", "POST", {
+        ...body,
+        shopId: form.get("shopId") || undefined,
+      });
       if (loginResult.chooseShop && loginResult.shops) {
         setLoginShops(loginResult.shops);
         setNotice({ text: "Choisissez la boutique à ouvrir.", error: false });
@@ -251,7 +433,7 @@ export default function StockApp() {
       setLoginShops([]);
       const result = await api<{ session: Session | null; setupRequired: boolean }>("/api/session");
       setSession(result.session);
-      setSetupRequired(result.setupRequired);
+      setPlatformSession(null);
       setNotice({ text: "Bienvenue dans E-Links Gestion de stock.", error: false });
     } catch (error) {
       showError(error);
@@ -266,6 +448,7 @@ export default function StockApp() {
     try {
       await api("/api/logout", "POST", {});
       setSession(null);
+      setPlatformSession(null);
       setLoginShops([]);
       setCatalog({ categories: [], brands: [], models: [], stock: [] });
       setSales([]);
@@ -273,6 +456,11 @@ export default function StockApp() {
       setReport(null);
       setMembers([]);
       setPage("overview");
+      window.history.replaceState({
+        ...(window.history.state ?? {}),
+        eLinksPage: "overview",
+        eLinksHistoryIndex: 0,
+      }, "", window.location.href);
       setNotice({ text: "Session fermée.", error: false });
     } catch (error) {
       showError(error);
@@ -283,16 +471,19 @@ export default function StockApp() {
 
   async function sellItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const formElement = event.currentTarget;
-    const form = new FormData(formElement);
-    const stockItemId = String(form.get("stockItemId") || "");
-    const quantity = Number(form.get("quantity"));
-    await runAction(() => api("/api/sales", "POST", {
+    if (!selectedSaleItem || !saleQuantityValid) {
+      setNotice({ text: "Choisissez un article et une quantité disponible.", error: true });
+      return;
+    }
+    const saved = await runAction(() => api("/api/sales", "POST", {
       idempotencyKey: crypto.randomUUID(),
-      stockItemId,
-      quantity,
+      stockItemId: selectedSaleItem.id,
+      quantity: saleQuantityValue,
     }), "Vente enregistrée. Le stock a été mis à jour.");
-    formElement.reset();
+    if (saved) {
+      setSaleItemId("");
+      setSaleQuantity("1");
+    }
   }
 
   async function renameItem(kind: string, id: string, currentName: string) {
@@ -322,12 +513,19 @@ export default function StockApp() {
   async function updateStockItem(item: StockItem) {
     const unitPrice = window.prompt("Prix unitaire (laisser vide pour aucun prix) :", item.unitPrice ?? "");
     if (unitPrice === null) return;
+    const currency = window.prompt("Devise du prix (CDF, USD ou EUR) :", item.currency)?.trim().toUpperCase();
+    if (!currency) return;
+    if (!CURRENCIES.some((option) => option.value === currency)) {
+      showError(new Error("Choisissez une devise valide : CDF, USD ou EUR."));
+      return;
+    }
     const threshold = window.prompt("Seuil d'alerte :", String(item.lowStockThreshold));
     if (threshold === null) return;
     await runAction(() => api("/api/catalog", "PATCH", {
       kind: "stock",
       id: item.id,
       unitPrice: unitPrice.trim() === "" ? null : Number(unitPrice),
+      currency,
       lowStockThreshold: Number(threshold),
     }), "Fiche de stock mise à jour.");
   }
@@ -336,7 +534,6 @@ export default function StockApp() {
     return (
       <main className="boot-screen">
         <e-links-intro ref={introRef} aria-label="Bienvenue dans E-Links" suppressHydrationWarning />
-        <span className="boot-label">Chargement de votre espace de stock…</span>
       </main>
     );
   }
@@ -355,10 +552,14 @@ export default function StockApp() {
           <h2>Connexion au serveur impossible</h2>
           <p className="muted">{bootError}</p>
           <p className="auth-footnote">Configurez DATABASE_URL et SESSION_SECRET, puis rechargez cette page.</p>
-          <button className="button button-secondary button-wide" onClick={() => window.location.reload()}>Réessayer <span>↻</span></button>
+          <button className="button button-secondary button-wide" onClick={() => window.location.reload()}>Réessayer</button>
         </section>
       </main>
     );
+  }
+
+  if (platformSession) {
+    return <PlatformConsole session={platformSession} onLogout={() => void logout()} />;
   }
 
   if (!session) {
@@ -372,27 +573,48 @@ export default function StockApp() {
           <div className="auth-proof"><span className="proof-dot" /> Vos données restent isolées par boutique</div>
         </section>
         <section className="auth-card">
-          <p className="eyebrow">{setupRequired ? "PREMIÈRE CONFIGURATION" : "ESPACE DE TRAVAIL"}</p>
-          <h2>{setupRequired ? "Créons votre boutique" : "Content de vous revoir"}</h2>
-          <p className="muted">{setupRequired ? "Créez le compte Admin pour commencer." : "Connectez-vous pour gérer votre stock."}</p>
-          <form onSubmit={loginOrSetup} className="form-stack">
-            {setupRequired && <>
+          <p className="eyebrow">{authMode === "platform" ? "CONSOLE E-LINKS" : authMode === "signup" || authMode === "verify" ? "CRÉATION DE BOUTIQUE" : "ESPACE DE TRAVAIL"}</p>
+          <h2>{authMode === "platform" ? "Administration plateforme" : authMode === "signup" ? "Créez votre boutique" : authMode === "verify" ? "Confirmez votre e-mail" : "Content de vous revoir"}</h2>
+          <p className="muted">{authMode === "platform" ? "Connexion réservée aux adresses configurées par E-Links." : authMode === "signup" ? "Créez votre espace propriétaire. L’accès d’essai dure 7 jours." : authMode === "verify" ? `Saisissez le code à six chiffres envoyé à ${verificationEmail}.` : "Connectez-vous pour gérer votre stock."}</p>
+          <div className="auth-mode-switch" role="group" aria-label="Type de connexion">
+            {authMode !== "verify" && <>
+              <button type="button" className={authMode === "login" ? "is-selected" : ""} onClick={() => setAuthMode("login")}>Connexion</button>
+              <button type="button" className={authMode === "signup" ? "is-selected" : ""} onClick={() => setAuthMode("signup")}>Créer ma boutique</button>
+              <button type="button" className={authMode === "platform" ? "is-selected" : ""} onClick={() => setAuthMode("platform")}>Super-admin</button>
+            </>}
+          </div>
+          <form onSubmit={submitAuthentication} className="form-stack">
+            {authMode === "signup" && <>
               <label>Nom de la boutique<input name="shopName" required maxLength={120} placeholder="Ma boutique" /></label>
               <label>Votre nom<input name="fullName" required maxLength={120} placeholder="Nom complet" /></label>
             </>}
-            <label>Adresse e-mail<input name="email" type="email" required autoComplete="email" placeholder="vous@exemple.com" /></label>
-            <label>Mot de passe<input name="password" type="password" required minLength={setupRequired ? 10 : 1} autoComplete={setupRequired ? "new-password" : "current-password"} placeholder={setupRequired ? "10 caractères minimum" : "Votre mot de passe"} /></label>
-            {!setupRequired && loginShops.length > 1 && <label>Boutique<select name="shopId" required defaultValue=""><option value="" disabled>Choisir une boutique</option>{loginShops.map((shop) => <option key={shop.shopId} value={shop.shopId}>{shop.name}</option>)}</select></label>}
-            {setupRequired && <>
+            {(authMode === "login" || authMode === "signup" || authMode === "platform") && <label>Adresse e-mail<input name="email" type="email" required autoComplete="email" placeholder="vous@exemple.com" /></label>}
+            {(authMode === "login" || authMode === "signup" || authMode === "platform") && <div className="password-control">
+              <label htmlFor="account-password">Mot de passe</label>
+              <div className="password-input-wrap">
+                <input id="account-password" name="password" type={passwordVisible ? "text" : "password"} required minLength={authMode === "signup" ? 10 : 1} autoComplete={authMode === "signup" ? "new-password" : "current-password"} placeholder={authMode === "signup" ? "10 caractères minimum" : "Votre mot de passe"} />
+                <button
+                  type="button"
+                  className="password-toggle"
+                  aria-label={passwordVisible ? "Masquer le mot de passe" : "Afficher le mot de passe"}
+                  aria-pressed={passwordVisible}
+                  onClick={() => setPasswordVisible((visible) => !visible)}
+                >{passwordVisible ? "Masquer" : "Afficher"}</button>
+              </div>
+            </div>}
+            {authMode === "login" && loginShops.length > 1 && <label>Boutique<select name="shopId" required defaultValue=""><option value="" disabled>Choisir une boutique</option>{loginShops.map((shop) => <option key={shop.shopId} value={shop.shopId}>{shop.name}</option>)}</select></label>}
+            {authMode === "signup" && <>
               <div className="form-row">
                 <label>Devise<select name="currency" defaultValue="CDF" required>{CURRENCIES.map((currency) => <option key={currency.value} value={currency.value}>{currency.label}</option>)}</select></label>
-                <label>Fuseau horaire<input name="timezone" defaultValue="Africa/Abidjan" required /></label>
+                <label>Fuseau horaire<input name="timezone" defaultValue="Africa/Kinshasa" required /></label>
               </div>
             </>}
-            <button className="button button-primary button-wide" disabled={working}>{working ? "Veuillez patienter…" : setupRequired ? "Créer ma boutique" : "Se connecter"} <span>→</span></button>
+            {authMode === "verify" && <label>Code reçu par e-mail<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} required placeholder="000000" /></label>}
+            <button className="button button-primary button-wide" disabled={working}>{working ? "Veuillez patienter…" : authMode === "signup" ? "Continuer par e-mail" : authMode === "verify" ? "Confirmer et créer ma boutique" : authMode === "platform" ? "Ouvrir la console" : "Se connecter"}</button>
           </form>
+          {authMode === "verify" && <button className="text-button auth-back-button" onClick={() => setAuthMode("signup")}>Modifier l’inscription</button>}
           {notice && <p className={notice.error ? "notice notice-error" : "notice"}>{notice.text}</p>}
-          <p className="auth-footnote">Connexion sécurisée · Accès réservé aux membres de la boutique</p>
+          <p className="auth-footnote">{authMode === "platform" ? "Accès super-admin autorisé uniquement par PLATFORM_ADMIN_EMAILS." : "Données isolées par boutique · Confirmation par e-mail · Essai gratuit 7 jours"}</p>
         </section>
       </main>
     );
@@ -400,78 +622,126 @@ export default function StockApp() {
 
   const nav: Array<{ id: Page; label: string; icon: string; admin?: boolean }> = [
     { id: "overview", label: "Vue d'ensemble", icon: "◫" },
-    { id: "sales", label: "Ventes", icon: "↗" },
+    { id: "sales", label: "Ventes", icon: "◉" },
     { id: "stock", label: "Stock", icon: "▦" },
     { id: "catalog", label: "Catalogue", icon: "◇", admin: true },
     { id: "reports", label: "Rapports", icon: "▤", admin: true },
+    { id: "analytics", label: "Bilan", icon: "▥", admin: true },
     { id: "settings", label: "Paramètres", icon: "⚙", admin: true },
   ];
   const currentLabel = nav.find((item) => item.id === page)?.label ?? "Vue d'ensemble";
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
+      <button
+        type="button"
+        className={`drawer-backdrop ${mobileMenuOpen ? "is-visible" : ""}`}
+        aria-label="Fermer le menu"
+        tabIndex={mobileMenuOpen ? 0 : -1}
+        onClick={() => setMobileMenuOpen(false)}
+      />
+      <aside
+        ref={drawerRef}
+        id="mobile-navigation"
+        className={`sidebar ${mobileMenuOpen ? "is-open" : ""}`}
+        onKeyDown={(event) => {
+          if (event.key !== "Tab") return;
+          const focusable = drawerRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex='-1'])");
+          if (!focusable?.length) return;
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+          }
+        }}
+      >
         <div className="sidebar-brand">
           <div className="brand-mark brand-mark-small">E</div>
           <div><strong>E-Links</strong><span>GESTION DE STOCK</span></div>
+          <button type="button" className="drawer-close" aria-label="Fermer le menu" onClick={() => setMobileMenuOpen(false)}>×</button>
         </div>
-        <div className="shop-chip"><span className="shop-avatar">{initials(settings?.name ?? "E")}</span><span className="shop-name">{settings?.name ?? "Ma boutique"}<small>Boutique active</small></span><span className="chip-caret">⌄</span></div>
+        <div className="shop-chip"><span className="shop-avatar">{initials(settings?.name ?? "E")}</span><span className="shop-name">{settings?.name ?? "Ma boutique"}<small>Boutique active</small></span></div>
         <p className="nav-caption">ESPACE DE TRAVAIL</p>
         <nav className="main-nav" aria-label="Navigation principale">
           {nav.filter((item) => !item.admin || session.role === "admin").map((item) => (
-            <button key={item.id} className={`nav-link ${page === item.id ? "is-active" : ""}`} onClick={() => setPage(item.id)}>
+            <button key={item.id} className={`nav-link ${page === item.id ? "is-active" : ""}`} aria-current={page === item.id ? "page" : undefined} onClick={() => navigateTo(item.id)}>
               <span className="nav-icon">{item.icon}</span>{item.label}
               {item.id === "stock" && lowStock.length > 0 && <span className="nav-count">{lowStock.length}</span>}
             </button>
           ))}
         </nav>
         <div className="sidebar-spacer" />
-        <div className="sidebar-tip"><span className="tip-icon">✦</span><strong>Un conseil</strong><p>Gardez vos seuils d’alerte à jour pour anticiper les ruptures.</p><button onClick={() => setPage("stock")}>Voir les stocks <span>→</span></button></div>
+        <div className="sidebar-tip"><span className="tip-icon">✦</span><strong>Un conseil</strong><p>Gardez vos seuils d’alerte à jour pour anticiper les ruptures.</p><button onClick={() => navigateTo("stock")}>Voir les stocks</button></div>
         <button className="profile-button" onClick={logout}>
           <span className="profile-avatar">{initials(session.fullName)}</span>
           <span className="profile-details">{session.fullName}<small>{session.role === "admin" ? "Administrateur" : "Vendeur"}</small></span>
-          <span className="profile-exit">↗ Déconnexion</span>
+          <span className="profile-exit">Déconnexion</span>
         </button>
       </aside>
 
       <main className="main-area">
         <header className="topbar">
+          <button
+            type="button"
+            className="mobile-menu-button"
+            aria-label="Ouvrir le menu"
+            aria-expanded={mobileMenuOpen}
+            aria-controls="mobile-navigation"
+            ref={menuTriggerRef}
+            onClick={() => setMobileMenuOpen(true)}
+          ><span aria-hidden="true">☰</span></button>
+          {page !== "overview" && <button type="button" className="mobile-back-button" onClick={goBack}>Retour</button>}
+          <strong className="mobile-page-title">{currentLabel}</strong>
           <div className="breadcrumb"><span>Workspace</span><b>/</b><strong>{currentLabel}</strong></div>
-          <div className="topbar-actions"><span className="live-indicator"><i /> Données à jour</span><span className="topbar-divider" /><span className="today-label">{new Intl.DateTimeFormat("fr-FR", { dateStyle: "long" }).format(new Date())}</span><button className="icon-button" title="Actualiser" onClick={() => void loadWorkspace()}>↻</button><button className="topbar-logout" onClick={logout} disabled={working}><span aria-hidden="true">↗</span> Déconnexion</button></div>
+          <div className="topbar-actions"><span className="live-indicator"><i /> Données à jour</span><span className="topbar-divider" /><span className="today-label">{new Intl.DateTimeFormat("fr-FR", { dateStyle: "long" }).format(new Date())}</span></div>
         </header>
 
         <div className="content-wrap">
           {notice && <div role="status" className={`toast ${notice.error ? "toast-error" : ""}`}><span>{notice.error ? "!" : "✓"}</span>{notice.text}<button onClick={() => setNotice(null)} aria-label="Fermer">×</button></div>}
 
           {page === "overview" && <Overview
-            name={session.fullName}
             todaySales={todaySales.length}
-            todayTotal={todayTotal}
+            todayTotal={formatCurrencyTotals(todaySales, settings?.pricesEnabled ?? true, settings?.currency ?? "CDF")}
             activeCount={activeStock.length}
+            unitsAvailable={unitsAvailable}
             lowStock={lowStock}
-            sales={sales.slice(0, 5)}
-            currency={settings?.currency ?? "XOF"}
+            sales={sales}
+            currency={settings?.currency ?? "CDF"}
             pricesEnabled={settings?.pricesEnabled ?? true}
             timezone={settings?.timezone ?? "UTC"}
-            onNavigate={setPage}
+            onNavigate={navigateTo}
           />}
           {page === "sales" && <section className="page-section">
             <PageHeading eyebrow="POINT DE VENTE" title="Nouvelle vente" subtitle="Choisissez un article disponible et confirmez la quantité." />
             <div className="sale-layout">
               <div className="panel sale-panel">
-                <div className="panel-heading"><div><h3>Enregistrer une vente</h3><p>Le stock est vérifié et décrémenté immédiatement.</p></div><span className="panel-symbol">↗</span></div>
+                <div className="panel-heading"><div><h3>Enregistrer une vente</h3><p>Le stock est vérifié et décrémenté immédiatement.</p></div><span className="panel-symbol">▣</span></div>
                 <form className="form-stack" onSubmit={sellItem}>
                   <label>Rechercher un article<input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Modèle ou accessoire…" /></label>
                   <label>Article
-                    <select name="stockItemId" required defaultValue="">
+                    <select name="stockItemId" required value={saleItemId} onChange={(event) => setSaleItemId(event.target.value)}>
                       <option value="" disabled>Choisir un article en stock</option>
-                      {filteredStock.filter((item) => item.quantity > 0).map((item) => (
-                        <option key={item.id} value={item.id}>{item.brandName} {item.modelName} · {item.categoryName} — {item.quantity} disponible(s)</option>
+                      {groupedSaleItems.map(([category, items]) => (
+                        <optgroup key={category} label={category}>
+                          {items.map((item) => <option key={item.id} value={item.id}>{item.brandName} · {item.modelName} — {item.quantity} disponible(s)</option>)}
+                        </optgroup>
                       ))}
                     </select>
                   </label>
-                  <label>Quantité<input name="quantity" type="number" min="1" step="1" required defaultValue="1" /></label>
-                  <button className="button button-primary" disabled={working || activeStock.every((item) => item.quantity === 0)}>{working ? "Enregistrement…" : "Confirmer la vente"} <span>→</span></button>
+                  {selectedSaleItem && <div className="sale-selected-item">
+                    <div><span>Disponible maintenant</span><strong>{selectedSaleItem.quantity} unité(s)</strong></div>
+                    <div><span>Prix unitaire</span><strong>{settings?.pricesEnabled ? money(selectedSaleItem.unitPrice, selectedSaleItem.currency) : "Masqué"}</strong></div>
+                  </div>}
+                  <label>Quantité<input name="quantity" type="number" min="1" max={selectedSaleItem?.quantity} step="1" required value={saleQuantity} onChange={(event) => setSaleQuantity(event.target.value)} aria-invalid={Boolean(selectedSaleItem) && !saleQuantityValid} /></label>
+                  {selectedSaleItem && !saleQuantityValid && <p className="field-error" role="status">La quantité doit être comprise entre 1 et {selectedSaleItem.quantity} unité(s).</p>}
+                  {selectedSaleItem && <div className="sale-live-total"><span>Total estimé</span><strong>{settings?.pricesEnabled
+                    ? selectedSaleItem.unitPrice === null ? "Prix non défini" : money(Number(selectedSaleItem.unitPrice) * (Number.isFinite(saleQuantityValue) ? saleQuantityValue : 0), selectedSaleItem.currency)
+                    : "Masqué"}</strong></div>}
+                  <button className="button button-primary" disabled={working || !saleQuantityValid}>{working ? "Enregistrement…" : "Confirmer la vente"}</button>
                 </form>
                 <p className="secure-note"><span>✓</span> Vente protégée contre les doublons et les stocks négatifs.</p>
               </div>
@@ -483,15 +753,14 @@ export default function StockApp() {
                 <div className="summary-stat"><span>Ruptures</span><strong>{activeStock.filter((item) => item.quantity === 0).length} article(s)</strong></div>
               </div>
             </div>
-            <SalesTable sales={sales} currency={settings?.currency ?? "XOF"} pricesEnabled={settings?.pricesEnabled ?? true} />
+            <SalesTable sales={sales} pricesEnabled={settings?.pricesEnabled ?? true} />
           </section>}
 
           {page === "stock" && <section className="page-section">
-            <PageHeading eyebrow="INVENTAIRE" title="État du stock" subtitle="Disponibilité en temps réel, seuils et réapprovisionnements." action={session.role === "admin" ? <button className="button button-primary" onClick={() => setPage("catalog")}>＋ Ajouter un article</button> : undefined} />
+            <PageHeading eyebrow="INVENTAIRE" title="État du stock" subtitle="Disponibilité en temps réel, seuils et réapprovisionnements." action={session.role === "admin" ? <button className="button button-primary" onClick={() => navigateTo("catalog")}>＋ Ajouter un article</button> : undefined} />
             <div className="stock-toolbar"><label className="search-field"><span>⌕</span><input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Rechercher un modèle ou un accessoire…" /></label><span className="toolbar-count">{filteredStock.length} article(s)</span></div>
             <StockTable
               stock={filteredStock}
-              currency={settings?.currency ?? "XOF"}
               pricesEnabled={settings?.pricesEnabled ?? true}
               isAdmin={session.role === "admin"}
               onRestock={(item) => void submitRestock(item)}
@@ -510,7 +779,7 @@ export default function StockApp() {
               deleteItem={deleteCatalogItem}
               rename={renameItem}
               editStock={updateStockItem}
-              currency={settings?.currency ?? "XOF"}
+              currency={settings?.currency ?? "CDF"}
             /> : <div className="empty-panel">La gestion du catalogue est réservée à l’Admin.</div>}
           </section>}
 
@@ -526,26 +795,33 @@ export default function StockApp() {
                   error: true,
                 };
               },
-            )}>↗ Envoyer le rapport du jour</button>} />
+            )}>Envoyer le rapport du jour</button>} />
             <div className="report-kpis">
-              <Metric label="Ventes du rapport" value={report?.salesCount ?? 0} detail={report?.reportDate ?? "Aucun rapport généré"} icon="↗" />
-              <Metric label="Montant des ventes" value={money(report?.salesTotal, report?.currency ?? settings?.currency ?? "XOF")} detail="Pour la journée du rapport" icon="◈" />
-              <Metric label="Alertes de stock" value={report?.urgentItems.length ?? lowStock.length} detail="Sous le seuil ou épuisés" icon="!" />
+              <Metric label="Ventes du rapport" value={report?.salesCount ?? 0} detail={report?.reportDate ?? "Aucun rapport généré"} icon="◉" />
+              <Metric label="Montant des ventes" value={formatReportTotals(report, settings?.currency ?? "CDF")} detail="Par devise · journée du rapport" icon="◈" />
+              <Metric label="Alertes de stock" value={report ? reportUrgentItems.length : lowStock.length} detail="Sous le seuil ou épuisés" icon="!" />
             </div>
             {report ? <div className="report-grid">
-              <div className="panel"><div className="panel-heading"><div><h3>Détail des ventes</h3><p>Par modèle et accessoire · {report.reportDate}</p></div></div><SalesDetail lines={report.salesDetail} currency={report.currency} /></div>
+              <div className="panel"><div className="panel-heading"><div><h3>Détail des ventes</h3><p>Par modèle, accessoire et devise · {report.reportDate}</p></div></div><SalesDetail lines={reportSalesDetail} currency={report.currency} /></div>
               <div className="panel"><div className="panel-heading"><div><h3>Situation des stocks</h3><p>Départ, entrées et disponible actuel</p></div></div>
-                <div className="report-stock-list">{report.stock.map((item, index) => <div className="report-stock-row" key={`${item.id}-${index}`}><div><strong>{item.brand} {item.model}</strong><small>{item.category}</small></div><div className="report-stock-numbers"><span>Départ <b>{item.startOfDay}</b></span><span>Ajout <b>+{item.addedToday}</b></span><span>Actuel <b className={item.quantity <= item.threshold ? "text-warning" : ""}>{item.quantity}</b></span></div></div>)}</div>
+                <div className="report-stock-list">{reportStock.map((item, index) => <div className="report-stock-row" key={`${item.id}-${index}`}><div><strong>{item.brand} {item.model}</strong><small>{item.category}</small></div><div className="report-stock-numbers"><span>Départ <b>{item.startOfDay}</b></span><span>Ajout <b>+{item.addedToday}</b></span><span>Actuel <b className={item.quantity <= item.threshold ? "text-warning" : ""}>{item.quantity}</b></span></div></div>)}</div>
               </div>
             </div> : <div className="empty-panel"><span className="empty-icon">▤</span><h3>Votre rapport apparaîtra ici</h3><p>Générez le rapport du jour pour voir le détail des ventes, les mouvements et les alertes.</p></div>}
           </section>}
+
+          {page === "analytics" && session.role === "admin" && <AnalyticsView
+            initialDate={todayKey}
+            defaultCurrency={settings?.currency ?? "CDF"}
+            pricesEnabled={settings?.pricesEnabled ?? true}
+          />}
 
           {page === "settings" && <section className="page-section">
             <PageHeading eyebrow="ADMINISTRATION" title="Paramètres de la boutique" subtitle="Configurez les prix, le rapport quotidien et votre connexion Telegram." />
             {session.role === "admin" && settings && <div className="settings-grid">
               <div className="panel"><div className="panel-heading"><div><h3>Préférences de la boutique</h3><p>Les paramètres s'appliquent uniquement à cette boutique.</p></div></div>
                 <form id="shop-settings-form" className="form-stack" onSubmit={(event) => submit(event, "/api/settings", "PATCH", readSettings(event))}>
-                  <label>Devise<select name="currency" defaultValue={settings.currency} required>{CURRENCIES.map((currency) => <option key={currency.value} value={currency.value}>{currency.label}</option>)}</select></label>
+                  <label>Devise par défaut des nouveaux articles<select name="currency" defaultValue={settings.currency} required>{CURRENCIES.map((currency) => <option key={currency.value} value={currency.value}>{currency.label}</option>)}</select></label>
+                  <p className="field-hint">Changer ce réglage ne modifie pas les devises des articles ou ventes déjà enregistrés.</p>
                   <label>Fuseau horaire<input name="timezone" defaultValue={settings.timezone} required /></label>
                   <label>Heure d'envoi du rapport<input name="reportTime" type="time" defaultValue={settings.reportTime} required /></label>
                   <label className="toggle-row"><span><strong>Afficher et enregistrer les prix</strong><small>Désactivez si la boutique ne suit pas les montants.</small></span><input name="pricesEnabled" type="checkbox" defaultChecked={settings.pricesEnabled} /></label>
@@ -554,10 +830,12 @@ export default function StockApp() {
                 <p className="secure-note"><span>i</span> Le jeton du bot est conservé côté serveur dans TELEGRAM_BOT_TOKEN.</p>
                 {!settings.telegramConfiguration?.botConfigured && <p className="telegram-status telegram-status-error">TELEGRAM_BOT_TOKEN n'est pas configuré dans les variables d'environnement Render.</p>}
                 {settings.telegramConfiguration?.botConfigured && !settings.telegramChatId && <p className="telegram-status telegram-status-muted">Activez le bot ci-dessous, envoyez /start et copiez le Chat ID qu'il vous répondra.</p>}
-                {settings.telegramDelivery && <p className={`telegram-status ${settings.telegramDelivery.status === "failed" ? "telegram-status-error" : ""}`}>
+                {settings.telegramDelivery && <p className={`telegram-status ${settings.telegramDelivery.status === "failed" ? "telegram-status-error" : settings.telegramDelivery.status === "sent" ? "telegram-status-sent" : ""}`}>
                   {settings.telegramDelivery.status === "failed"
                     ? `Dernier envoi échoué : ${settings.telegramDelivery.lastError ?? "consultez les journaux serveur."}`
-                    : "Une notification est en attente d’envoi ; l’ordonnanceur la retentera."}
+                    : settings.telegramDelivery.status === "sent"
+                      ? `Dernier envoi réussi${settings.telegramDelivery.sentAt ? ` le ${new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(settings.telegramDelivery.sentAt))}` : ""}.`
+                      : "Une notification est en attente d’envoi ; l’ordonnanceur la retentera."}
                 </p>}
                 <div className="telegram-actions">
                   <button
@@ -581,10 +859,9 @@ export default function StockApp() {
                     onClick={() => void runAction(
                       () => api<{ botUsername: string | null }>("/api/telegram/test", "POST", {}),
                       ({ botUsername }) => ({ text: `Message de test envoyé${botUsername ? ` par @${botUsername}` : ""}.` }),
-                      false,
                     )}
                   >
-                    Tester Telegram
+                    Tester l’envoi Telegram maintenant
                   </button>
                 </div>
                 {telegramBotLink && <p className="telegram-status telegram-link-note">
@@ -653,73 +930,167 @@ function Metric({ label, value, detail, icon }: { label: string; value: React.Re
   return <div className="metric-card"><div className="metric-top"><span>{label}</span><span className="metric-icon">{icon}</span></div><strong className="metric-value">{value}</strong><span className="metric-detail">{detail}</span></div>;
 }
 
-function Overview({ name, todaySales, todayTotal, activeCount, lowStock, sales, currency, pricesEnabled, timezone, onNavigate }: {
-  name: string; todaySales: number; todayTotal: number; activeCount: number; lowStock: StockItem[]; sales: Sale[];
+function Overview({ todaySales, todayTotal, activeCount, unitsAvailable, lowStock, sales, currency, pricesEnabled, timezone, onNavigate }: {
+  todaySales: number; todayTotal: React.ReactNode; activeCount: number; unitsAvailable: number; lowStock: StockItem[]; sales: Sale[];
   currency: string; pricesEnabled: boolean; timezone: string; onNavigate: (page: Page) => void;
 }) {
+  const recentSales = sales.slice(0, 5);
   return <section className="page-section">
-    <div className="welcome-row"><div><p className="eyebrow">VOTRE BOUTIQUE, EN UN COUP D’ŒIL</p><h1>Bonjour, {name.split(" ")[0]} <span className="wave">✦</span></h1><p className="page-subtitle">Voici ce qui se passe dans votre espace aujourd’hui.</p></div><span className="date-badge">{new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long" }).format(new Date())}</span></div>
+    <div className="welcome-row"><div><p className="eyebrow">VOTRE BOUTIQUE, EN UN COUP D’ŒIL</p><h1>Vue d’ensemble</h1><p className="page-subtitle">Voici ce qui se passe dans votre espace aujourd’hui.</p></div><span className="date-badge">{new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long" }).format(new Date())}</span></div>
+    <div className="quick-actions"><div><span className="eyebrow">ACCÈS RAPIDE</span><h3>Que souhaitez-vous faire ?</h3></div><button onClick={() => onNavigate("sales")}><span className="quick-icon">＋</span><span><strong>Enregistrer une vente</strong><small>Déduire du stock disponible</small></span></button><button onClick={() => onNavigate("stock")}><span className="quick-icon quick-icon-violet">▦</span><span><strong>Voir le stock</strong><small>Vérifier les quantités disponibles</small></span></button></div>
     <div className="metric-grid">
-      <Metric label="Ventes aujourd'hui" value={todaySales} detail="Transactions enregistrées" icon="↗" />
-      <Metric label="Montant du jour" value={pricesEnabled ? money(todayTotal, currency) : "Masqué"} detail={pricesEnabled ? "Sur les ventes du jour" : "Suivi des prix désactivé"} icon="◈" />
-      <Metric label="Fiches actives" value={activeCount} detail="Références disponibles" icon="▦" />
+      <Metric label="Ventes aujourd'hui" value={todaySales} detail="Transactions enregistrées" icon="◉" />
+      <Metric label="Montant du jour" value={todayTotal} detail={pricesEnabled ? "Totaux séparés par devise" : "Suivi des prix désactivé"} icon="◈" />
+      <Metric label="Fiches actives" value={activeCount} detail="Références configurées" icon="▦" />
+      <Metric label="Unités disponibles" value={unitsAvailable} detail="Quantité totale en stock" icon="＋" />
       <Metric label="Alertes de stock" value={lowStock.length} detail={lowStock.length ? "À vérifier rapidement" : "Tout est sous contrôle"} icon="!" />
     </div>
     <div className="overview-grid">
-      <div className="panel"><div className="panel-heading"><div><h3>Activité récente</h3><p>Les dernières ventes enregistrées</p></div><button className="text-button" onClick={() => onNavigate("sales")}>Toutes les ventes <span>→</span></button></div>
-        {sales.length ? <SalesTable sales={sales} currency={currency} pricesEnabled={pricesEnabled} compact /> : <div className="inline-empty"><span>↗</span><div><strong>Aucune vente pour le moment</strong><small>Les ventes apparaîtront ici après leur enregistrement.</small></div></div>}
+      <div className="panel"><div className="panel-heading"><div><h3>Activité récente</h3><p>Les dernières ventes enregistrées</p></div><button className="text-button" onClick={() => onNavigate("sales")}>Toutes les ventes</button></div>
+        {recentSales.length ? <SalesTable sales={recentSales} pricesEnabled={pricesEnabled} compact /> : <div className="inline-empty"><span>◉</span><div><strong>Aucune vente pour le moment</strong><small>Les ventes apparaîtront ici après leur enregistrement.</small></div></div>}
       </div>
       <div className="panel"><div className="panel-heading"><div><h3>À surveiller</h3><p>Articles sous leur seuil configuré</p></div><span className="alert-count">{lowStock.length}</span></div>
-        {lowStock.length ? <div className="alert-list">{lowStock.slice(0, 5).map((item) => <div className="alert-row" key={item.id}><span className={`alert-symbol ${item.quantity === 0 ? "is-empty" : ""}`}>{item.quantity === 0 ? "!" : "↓"}</span><div className="alert-item"><strong>{item.brandName} {item.modelName}</strong><small>{item.categoryName}</small></div><span className={item.quantity === 0 ? "stock-zero" : "stock-low"}>{item.quantity === 0 ? "Épuisé" : `${item.quantity} restant(s)`}</span></div>)}</div> : <div className="inline-empty"><span>✓</span><div><strong>Aucune alerte</strong><small>Les seuils sont respectés.</small></div></div>}
-        <button className="subtle-link" onClick={() => onNavigate("stock")}>Consulter le stock <span>→</span></button>
+        {lowStock.length ? <div className="alert-list">{lowStock.slice(0, 5).map((item) => <div className="alert-row" key={item.id}><span className={`alert-symbol ${item.quantity === 0 ? "is-empty" : ""}`}>!</span><div className="alert-item"><strong>{item.brandName} {item.modelName}</strong><small>{item.categoryName}</small></div><span className={item.quantity === 0 ? "stock-zero" : "stock-low"}>{item.quantity === 0 ? "Épuisé" : `${item.quantity} restant(s)`}</span></div>)}</div> : <div className="inline-empty"><span>✓</span><div><strong>Aucune alerte</strong><small>Les seuils sont respectés.</small></div></div>}
+        <button className="subtle-link" onClick={() => onNavigate("stock")}>Consulter le stock</button>
       </div>
     </div>
     <SalesChart sales={sales} currency={currency} pricesEnabled={pricesEnabled} timezone={timezone} />
-    <div className="quick-actions"><div><span className="eyebrow">ACCÈS RAPIDE</span><h3>Que souhaitez-vous faire ?</h3></div><button onClick={() => onNavigate("sales")}><span className="quick-icon">↗</span><span><strong>Enregistrer une vente</strong><small>Déduire du stock disponible</small></span><b>→</b></button><button onClick={() => onNavigate("stock")}><span className="quick-icon quick-icon-violet">▦</span><span><strong>Voir le stock</strong><small>Vérifier les quantités disponibles</small></span><b>→</b></button></div>
   </section>;
 }
 
 function SalesChart({ sales, currency, pricesEnabled, timezone }: { sales: Sale[]; currency: string; pricesEnabled: boolean; timezone: string }) {
   const todayKey = dateKeyInZone(new Date(), timezone);
   const [year, month, day] = todayKey.split("-").map(Number);
+  const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [selectedCurrency, setSelectedCurrency] = useState(currency);
+  const currencies = Array.from(new Set([currency, ...sales.map((sale) => sale.currency)])).sort();
+  useEffect(() => setSelectedCurrency(currency), [currency]);
   const days = Array.from({ length: 7 }, (_, index) => {
     const date = new Date(Date.UTC(year, month - 1, day - (6 - index), 12));
     const dateKey = dateKeyInZone(date, timezone);
-    const daySales = sales.filter((sale) => dateKeyInZone(new Date(sale.createdAt), timezone) === dateKey);
+    const daySales = sales.filter((sale) =>
+      (!pricesEnabled || sale.currency === selectedCurrency) &&
+      dateKeyInZone(new Date(sale.createdAt), timezone) === dateKey);
     const total = daySales.reduce((sum, sale) => sum + Number(sale.totalAmount || 0), 0);
-    return { date, dateKey, count: daySales.length, total };
+    return { date, dateKey, count: daySales.length, total, sales: daySales };
   });
-  const maximum = Math.max(1, ...days.map((day) => day.total));
+  const values = days.map((item) => pricesEnabled ? item.total : item.count);
+  const maximum = Math.max(1, ...values);
   const hasSales = days.some((day) => day.count > 0);
+  const selectedDay = days.find((item) => item.dateKey === selectedDateKey) ?? days[days.length - 1];
+  const compactValue = (value: number) => pricesEnabled
+    ? new Intl.NumberFormat("fr-FR", { notation: "compact", maximumFractionDigits: 1 }).format(value)
+    : String(Math.round(value));
+
+  function chooseDay(dateKey: string) {
+    setSelectedDateKey(dateKey);
+    setDetailsOpen(true);
+  }
 
   return <div className="panel chart-panel">
-    <div className="panel-heading"><div><h3>Tendance des ventes</h3><p>Activité sur les 7 derniers jours</p></div><span className="chart-legend"><i /> {pricesEnabled ? "Montant" : "Transactions"}</span></div>
-    {hasSales ? <div className="chart-bars" role="img" aria-label="Graphique des ventes sur les sept derniers jours">
-      {days.map((day) => {
-        const height = pricesEnabled ? (day.total / maximum) * 100 : (day.count / Math.max(1, ...days.map((value) => value.count))) * 100;
-        const value = pricesEnabled ? money(day.total, currency) : `${day.count} vente(s)`;
-        return <div className="chart-day" key={day.dateKey} title={`${value} · ${new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeZone: timezone }).format(day.date)}`}>
-          <div className="chart-column"><span className="chart-value">{day.count ? (pricesEnabled ? money(day.total, currency) : day.count) : ""}</span><div className={`chart-bar ${day.dateKey === todayKey ? "chart-bar-today" : ""}`} style={{ height: `${Math.max(day.count ? 8 : 3, height)}%` }} /></div>
-          <span className="chart-label">{new Intl.DateTimeFormat("fr-FR", { weekday: "short", timeZone: timezone }).format(day.date)}</span>
-        </div>;
-      })}
-    </div> : <div className="chart-empty">Les ventes des sept derniers jours apparaîtront ici.</div>}
+    <div className="panel-heading chart-heading">
+      <div><h3>Tendance des ventes</h3><p>Évolution sur les 7 derniers jours · {pricesEnabled ? "montants" : "transactions"}</p></div>
+      <div className="chart-heading-actions">
+      {pricesEnabled ? <label className="chart-currency-picker"><span>Devise</span><select value={selectedCurrency} onChange={(event) => setSelectedCurrency(event.target.value)} aria-label="Devise du graphique">{currencies.map((option) => <option key={option} value={option}>{option}</option>)}</select></label> : <span className="chart-legend"><i /> Ventes</span>}
+        <button className="chart-expand-button" aria-expanded={detailsOpen} aria-controls="sales-chart-details" onClick={() => setDetailsOpen((open) => !open)}>
+          {detailsOpen ? "Fermer le détail" : "Explorer les ventes"}
+        </button>
+      </div>
+    </div>
+    <div className={`chart-plot ${detailsOpen ? "is-expanded" : ""}`}>
+      <div className="chart-axis" aria-hidden="true">
+        <span>{compactValue(maximum)}</span>
+        <span>{compactValue(maximum / 2)}</span>
+        <span>0</span>
+      </div>
+      <div className="chart-bars" role="group" aria-label="Tendance des ventes sur sept jours. Sélectionnez un jour pour afficher son détail.">
+        {days.map((item) => {
+          const value = pricesEnabled ? item.total : item.count;
+          const height = value === 0 ? 2 : Math.max(8, (value / maximum) * 100);
+          const selected = item.dateKey === selectedDay.dateKey;
+          const valueLabel = pricesEnabled ? money(item.total, currency) : `${item.count} vente(s)`;
+          const dateLabel = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: timezone }).format(item.date);
+          return <button
+            type="button"
+            className={`chart-day ${selected ? "is-selected" : ""}`}
+            key={item.dateKey}
+            aria-pressed={selected}
+            aria-label={`${dateLabel} : ${valueLabel}. Afficher le détail.`}
+            title={`${dateLabel} · ${valueLabel}`}
+            onClick={() => chooseDay(item.dateKey)}
+          >
+            <span className="chart-value">{item.count ? compactValue(value) : "·"}</span>
+            <span className="chart-column"><span className="chart-bar" style={{ height: `${height}%` }} /></span>
+            <span className="chart-label">{new Intl.DateTimeFormat("fr-FR", { weekday: "short", timeZone: timezone }).format(item.date)}</span>
+          </button>;
+        })}
+      </div>
+      {!hasSales && <div className="chart-empty">Les ventes des sept derniers jours apparaîtront ici.</div>}
+    </div>
+    {detailsOpen && <div id="sales-chart-details" className="chart-details">
+      <div className="chart-detail-summary">
+        <div>
+          <span>{new Intl.DateTimeFormat("fr-FR", { dateStyle: "full", timeZone: timezone }).format(selectedDay.date)}</span>
+          <strong>{selectedDay.count} vente{selectedDay.count === 1 ? "" : "s"}</strong>
+        </div>
+        <b>{pricesEnabled ? money(selectedDay.total, currency) : `${selectedDay.count} transaction(s)`}</b>
+      </div>
+      {selectedDay.sales.length ? <div className="chart-sale-list">
+        {selectedDay.sales.map((sale) => <div className="chart-sale-row" key={sale.id}>
+          <time dateTime={sale.createdAt}>{new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: timezone }).format(new Date(sale.createdAt))}</time>
+          <div><strong>{Array.isArray(sale.lines) ? sale.lines.map((line) => `${line.brand} ${line.model} · ${line.category} ×${line.quantity}`).join("  ·  ") : "Détail indisponible"}</strong><small>{sale.sellerName}</small></div>
+          <b>{pricesEnabled ? money(sale.totalAmount, currency) : "—"}</b>
+        </div>)}
+      </div> : <p className="chart-no-sales">Aucune vente enregistrée pour cette journée.</p>}
+    </div>}
   </div>;
 }
 
-function SalesTable({ sales, currency, pricesEnabled, compact = false }: { sales: Sale[]; currency: string; pricesEnabled: boolean; compact?: boolean }) {
-  return <div className="table-scroll"><table className="data-table"><thead><tr><th>Référence</th><th>Vendeur</th><th>Date</th><th>Articles</th><th className="align-right">Montant</th></tr></thead><tbody>
-    {sales.map((sale) => <tr key={sale.id}><td><span className="sale-ref">#{sale.id.slice(0, 8).toUpperCase()}</span></td><td>{sale.sellerName}</td><td>{new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(sale.createdAt))}</td><td>{Array.isArray(sale.lines) ? sale.lines.map((line) => `${line.brand} ${line.model} · ${line.category} ×${line.quantity}`).join(", ") : "—"}</td><td className="align-right amount-cell">{pricesEnabled ? money(sale.totalAmount, currency) : "—"}</td></tr>)}
-  </tbody></table>{!sales.length && !compact && <div className="table-empty">Aucune vente dans la période sélectionnée.</div>}</div>;
+function SalesTable({ sales, pricesEnabled, compact = false }: { sales: Sale[]; pricesEnabled: boolean; compact?: boolean }) {
+  return <>
+    <div className="table-scroll sales-desktop"><table className="data-table"><thead><tr><th>Référence</th><th>Vendeur</th><th>Date</th><th>Articles</th><th className="align-right">Montant</th></tr></thead><tbody>
+    {sales.map((sale) => <tr key={sale.id}><td><span className="sale-ref">#{sale.id.slice(0, 8).toUpperCase()}</span></td><td>{sale.sellerName}</td><td>{new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(sale.createdAt))}</td><td>{Array.isArray(sale.lines) ? sale.lines.map((line) => `${line.brand} ${line.model} · ${line.category} ×${line.quantity}`).join(", ") : "—"}</td><td className="align-right amount-cell">{pricesEnabled ? money(sale.totalAmount, sale.currency) : "—"}</td></tr>)}
+    </tbody></table>{!sales.length && !compact && <div className="table-empty">Aucune vente dans la période sélectionnée.</div>}</div>
+    <div className={`sales-mobile-list ${compact ? "is-compact" : ""}`}>
+      {sales.map((sale) => <article className="sale-card" key={sale.id}>
+        <div className="sale-card-heading"><span className="sale-ref">#{sale.id.slice(0, 8).toUpperCase()}</span><strong>{pricesEnabled ? money(sale.totalAmount, sale.currency) : "—"}</strong></div>
+        <div className="sale-card-lines">{Array.isArray(sale.lines) && sale.lines.length
+          ? sale.lines.map((line, index) => <p key={`${line.brand}-${line.model}-${line.category}-${index}`}><strong>{line.brand} {line.model}</strong><span>{line.category} · ×{line.quantity}</span></p>)
+          : <p>Articles indisponibles</p>}</div>
+        <div className="sale-card-meta"><span>{sale.sellerName}</span><time dateTime={sale.createdAt}>{new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(sale.createdAt))}</time></div>
+      </article>)}
+      {!sales.length && !compact && <div className="table-empty">Aucune vente dans la période sélectionnée.</div>}
+    </div>
+  </>;
 }
 
-function StockTable({ stock, currency, pricesEnabled, isAdmin, onRestock, onEdit, onDelete }: {
-  stock: StockItem[]; currency: string; pricesEnabled: boolean; isAdmin: boolean;
+function StockTable({ stock, pricesEnabled, isAdmin, onRestock, onEdit, onDelete }: {
+  stock: StockItem[]; pricesEnabled: boolean; isAdmin: boolean;
   onRestock: (item: StockItem) => void; onEdit: (item: StockItem) => void; onDelete: (item: StockItem) => void;
 }) {
-  return <div className="panel stock-panel"><div className="table-scroll"><table className="data-table"><thead><tr><th>Modèle</th><th>Accessoire</th><th>Prix unitaire</th><th>Seuil</th><th>Disponible</th><th>État</th>{isAdmin && <th className="align-right">Actions</th>}</tr></thead><tbody>
-    {stock.map((item) => <tr key={item.id}><td><div className="model-cell"><span className="model-glyph">{item.brandName.slice(0, 1)}</span><span><strong>{item.brandName} {item.modelName}</strong><small>Réf. {item.id.slice(0, 7).toUpperCase()}</small></span></div></td><td>{item.categoryName}</td><td>{pricesEnabled ? money(item.unitPrice, currency) : "Désactivé"}</td><td>{item.lowStockThreshold}</td><td><strong className={item.quantity <= item.lowStockThreshold ? "text-warning" : ""}>{item.quantity} u.</strong></td><td><span className={`status-pill ${item.quantity === 0 ? "status-empty" : item.quantity <= item.lowStockThreshold ? "status-low" : "status-ok"}`}><i />{item.quantity === 0 ? "Épuisé" : item.quantity <= item.lowStockThreshold ? "Stock bas" : "Disponible"}</span></td>{isAdmin && <td className="align-right action-cell"><button className="small-action" onClick={() => onEdit(item)}>Modifier</button><button className="small-action" onClick={() => onRestock(item)}>＋ Entrée</button><button className="small-action small-action-danger" onClick={() => onDelete(item)}>Supprimer</button></td>}</tr>)}
-  </tbody></table>{stock.length === 0 && <div className="table-empty">Aucun article ne correspond à cette recherche.</div>}</div></div>;
+  return <div className="panel stock-panel">
+    <div className="table-scroll stock-desktop"><table className="data-table"><thead><tr><th>Modèle</th><th>Accessoire</th><th>Prix unitaire</th><th>Seuil</th><th>Disponible</th><th>État</th>{isAdmin && <th className="align-right">Actions</th>}</tr></thead><tbody>
+    {stock.map((item) => <tr key={item.id}><td><div className="model-cell"><span className="model-glyph">{item.brandName.slice(0, 1)}</span><span><strong>{item.brandName} {item.modelName}</strong><small>Réf. {item.id.slice(0, 7).toUpperCase()}</small></span></div></td><td>{item.categoryName}</td><td>{pricesEnabled ? money(item.unitPrice, item.currency) : "Désactivé"}</td><td>{item.lowStockThreshold}</td><td><strong className={item.quantity <= item.lowStockThreshold ? "text-warning" : ""}>{item.quantity} u.</strong></td><td><span className={`status-pill ${item.quantity === 0 ? "status-empty" : item.quantity <= item.lowStockThreshold ? "status-low" : "status-ok"}`}><i />{item.quantity === 0 ? "Épuisé" : item.quantity <= item.lowStockThreshold ? "Stock bas" : "Disponible"}</span></td>{isAdmin && <td className="align-right action-cell"><button className="small-action" onClick={() => onEdit(item)}>Modifier</button><button className="small-action" onClick={() => onRestock(item)}>＋ Entrée</button><button className="small-action small-action-danger" onClick={() => onDelete(item)}>Supprimer</button></td>}</tr>)}
+    </tbody></table></div>
+    <div className="stock-mobile-list">{stock.map((item) => <article className="stock-card" key={item.id}>
+      <div className="stock-card-heading"><div className="model-cell"><span className="model-glyph">{item.brandName.slice(0, 1)}</span><span><strong>{item.brandName} {item.modelName}</strong><small>{item.categoryName}</small></span></div>
+        <span className={`status-pill ${item.quantity === 0 ? "status-empty" : item.quantity <= item.lowStockThreshold ? "status-low" : "status-ok"}`}><i />{item.quantity === 0 ? "Épuisé" : item.quantity <= item.lowStockThreshold ? "Stock bas" : "En stock"}</span>
+      </div>
+      <div className="stock-card-details">
+        <span>Disponible<strong className={item.quantity <= item.lowStockThreshold ? "text-warning" : ""}>{item.quantity} u.</strong></span>
+        <span>Prix unitaire<strong>{pricesEnabled ? money(item.unitPrice, item.currency) : "Désactivé"}</strong></span>
+        <span>Seuil bas<strong>{item.lowStockThreshold} u.</strong></span>
+      </div>
+      {isAdmin && <div className="stock-card-actions">
+        <button className="small-action" onClick={() => onRestock(item)}>＋ Entrée</button>
+        <button className="small-action" onClick={() => onEdit(item)}>Modifier</button>
+        <button className="small-action small-action-danger" onClick={() => onDelete(item)}>Supprimer</button>
+      </div>}
+    </article>)}
+    </div>
+    {stock.length === 0 && <div className="table-empty">Aucun article ne correspond à cette recherche.</div>}
+  </div>;
 }
 
 function CatalogManager({ catalog, working, submit, toggle, deleteItem, rename, editStock, currency }: {
@@ -758,16 +1129,20 @@ function CatalogManager({ catalog, working, submit, toggle, deleteItem, rename, 
         void submit(event, "/api/catalog", "POST", {
           kind: "stock", categoryId: data.get("categoryId"), modelId: data.get("modelId"),
           quantity: Number(data.get("quantity")), unitPrice: priceValue === "" ? null : Number(priceValue),
+          currency: data.get("currency"),
           lowStockThreshold: Number(data.get("threshold")),
         }, () => form.reset());
       }}>
         <select name="categoryId" required defaultValue=""><option value="" disabled>Type d’accessoire</option>{activeCategories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
         <select name="modelId" required defaultValue=""><option value="" disabled>Marque et modèle</option>{activeModels.map((item) => <option key={item.id} value={item.id}>{item.brandName} {item.name}</option>)}</select>
         <div className="form-row"><label>Quantité initiale<input name="quantity" type="number" min="0" step="1" defaultValue="0" required /></label><label>Seuil bas<input name="threshold" type="number" min="0" step="1" defaultValue="0" required /></label></div>
-        <label>Prix unitaire ({currency})<input name="unitPrice" type="number" min="0" step="0.01" placeholder="Facultatif" /></label>
+        <div className="form-row">
+          <label>Prix unitaire<input name="unitPrice" type="number" min="0" step="0.01" placeholder="Facultatif" /></label>
+          <label>Devise<select name="currency" defaultValue={currency} required>{CURRENCIES.map((option) => <option key={option.value} value={option.value}>{option.value}</option>)}</select></label>
+        </div>
         <button className="button button-secondary" disabled={working}>Créer la fiche de stock</button>
       </form>
-      <div className="catalog-stock-list">{catalog.stock.map((item) => <div className={`catalog-stock-row ${item.active ? "" : "is-inactive"}`} key={item.id}><span><strong>{item.brandName} {item.modelName}</strong><small>{item.categoryName} · {item.quantity} unité(s) · alerte à {item.lowStockThreshold}</small></span><button className="mini-icon-button" title="Modifier prix et seuil" onClick={() => void editStock(item)}>✎</button><button className="mini-icon-button" title={item.active ? "Désactiver" : "Réactiver"} onClick={() => void toggle("stock", item)}>{item.active ? "−" : "+"}</button><button className="mini-icon-button delete-icon" title="Supprimer si aucun historique" onClick={() => void deleteItem("stock", { id: item.id, name: `${item.brandName} ${item.modelName} · ${item.categoryName}` })}>×</button></div>)}</div>
+      <div className="catalog-stock-list">{catalog.stock.map((item) => <div className={`catalog-stock-row ${item.active ? "" : "is-inactive"}`} key={item.id}><span><strong>{item.brandName} {item.modelName}</strong><small>{item.categoryName} · {item.quantity} unité(s) · {money(item.unitPrice, item.currency)} · alerte à {item.lowStockThreshold}</small></span><button className="mini-icon-button" title="Modifier prix, devise et seuil" onClick={() => void editStock(item)}>✎</button><button className="mini-icon-button" title={item.active ? "Désactiver" : "Réactiver"} onClick={() => void toggle("stock", item)}>{item.active ? "−" : "+"}</button><button className="mini-icon-button delete-icon" title="Supprimer si aucun historique" onClick={() => void deleteItem("stock", { id: item.id, name: `${item.brandName} ${item.modelName} · ${item.categoryName}` })}>×</button></div>)}</div>
     </CatalogCard>
   </div>;
 }
@@ -785,7 +1160,189 @@ function CatalogItems({ items, kind, rename, toggle, deleteItem }: {
   return <div className="catalog-item-list">{items.map((item) => <div className={`catalog-item ${item.active ? "" : "is-inactive"}`} key={item.id}><span className="catalog-status-dot" /><span className="catalog-item-name">{item.displayName ?? item.name}</span><button className="mini-icon-button" title="Renommer" onClick={() => void rename(kind, item.id, item.name)}>✎</button><button className="mini-icon-button" title={item.active ? "Désactiver" : "Réactiver"} onClick={() => void toggle(kind, item)}>{item.active ? "−" : "+"}</button><button className="mini-icon-button delete-icon" title="Supprimer si aucun historique" onClick={() => void deleteItem(kind, { id: item.id, name: item.name })}>×</button></div>)}{items.length === 0 && <div className="small-empty">Aucun élément pour le moment.</div>}</div>;
 }
 
+function analyticsBuckets(period: AnalyticsPeriod, anchorDate: string) {
+  const date = new Date(`${anchorDate}T00:00:00.000Z`);
+  const year = date.getUTCFullYear();
+  const month = date.getUTCMonth();
+  const day = date.getUTCDate();
+  if (period === "day") {
+    return Array.from({ length: 24 }, (_, hour) => ({
+      key: `${anchorDate}T${String(hour).padStart(2, "0")}:00:00`,
+      label: `${String(hour).padStart(2, "0")}h`,
+    }));
+  }
+  if (period === "week") {
+    const weekday = date.getUTCDay();
+    const monday = new Date(Date.UTC(year, month, day - ((weekday + 6) % 7), 12));
+    return Array.from({ length: 7 }, (_, index) => {
+      const current = new Date(monday);
+      current.setUTCDate(current.getUTCDate() + index);
+      const key = current.toISOString().slice(0, 10);
+      const label = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", timeZone: "UTC" }).format(current);
+      return { key, label };
+    });
+  }
+  if (period === "month") {
+    const count = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+    return Array.from({ length: count }, (_, index) => {
+      const current = new Date(Date.UTC(year, month, index + 1, 12));
+      const key = current.toISOString().slice(0, 10);
+      return { key, label: String(index + 1) };
+    });
+  }
+  return Array.from({ length: 12 }, (_, index) => {
+    const current = new Date(Date.UTC(year, index, 1, 12));
+    return {
+      key: current.toISOString().slice(0, 7),
+      label: new Intl.DateTimeFormat("fr-FR", { month: "short", timeZone: "UTC" }).format(current),
+    };
+  });
+}
+
+function AnalyticsView({ initialDate, defaultCurrency, pricesEnabled }: {
+  initialDate: string; defaultCurrency: string; pricesEnabled: boolean;
+}) {
+  const [period, setPeriod] = useState<AnalyticsPeriod>("month");
+  const [anchorDate, setAnchorDate] = useState(initialDate);
+  const [selectedCurrency, setSelectedCurrency] = useState(defaultCurrency);
+  const [data, setData] = useState<AnalyticsData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
+    const query = new URLSearchParams({ period, date: anchorDate });
+    api<AnalyticsData>(`/api/analytics?${query.toString()}`)
+      .then((result) => {
+        if (!active) return;
+        setData(result);
+        if (result.currencyTotals.length && !result.currencyTotals.some((item) => item.currency === selectedCurrency)) {
+          setSelectedCurrency(result.currencyTotals[0].currency);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (active) setError(cause instanceof Error ? cause.message : "Le bilan n’a pas pu être chargé.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [period, anchorDate]);
+
+  useEffect(() => setSelectedCurrency(defaultCurrency), [defaultCurrency]);
+
+  const currencyChoices = Array.from(new Set([
+    defaultCurrency,
+    ...(data?.currencyTotals.map((item) => item.currency) ?? []),
+  ])).sort();
+  const selectedSummary = data?.currencyTotals.find((item) => item.currency === selectedCurrency);
+  const bucketValues = new Map<string, { salesCount: number; salesTotal: number }>();
+  for (const item of data?.series ?? []) {
+    if (pricesEnabled && item.currency !== selectedCurrency) continue;
+    const current = bucketValues.get(item.bucket) ?? { salesCount: 0, salesTotal: 0 };
+    current.salesCount += item.salesCount;
+    current.salesTotal += Number(item.salesTotal);
+    bucketValues.set(item.bucket, current);
+  }
+  const bars = analyticsBuckets(period, anchorDate).map((bucket) => ({
+    ...bucket,
+    salesCount: bucketValues.get(bucket.key)?.salesCount ?? 0,
+    salesTotal: bucketValues.get(bucket.key)?.salesTotal ?? 0,
+  }));
+  const maxValue = Math.max(1, ...bars.map((item) => pricesEnabled ? item.salesTotal : item.salesCount));
+  const activeBars = bars.filter((item) => item.salesCount > 0);
+  const bestBar = activeBars.reduce<typeof bars[number] | null>((best, item) =>
+    !best || (pricesEnabled ? item.salesTotal > best.salesTotal : item.salesCount > best.salesCount) ? item : best, null);
+  const slowBar = activeBars.reduce<typeof bars[number] | null>((slow, item) =>
+    !slow || (pricesEnabled ? item.salesTotal < slow.salesTotal : item.salesCount < slow.salesCount) ? item : slow, null);
+  const currencyTopItems = (data?.topItems ?? []).filter((item) => item.currency === selectedCurrency);
+  const topItems = pricesEnabled ? currencyTopItems : Array.from(
+    (data?.topItems ?? []).reduce((items, item) => {
+      const key = `${item.category}\u0000${item.brand}\u0000${item.model}`;
+      const current = items.get(key) ?? { ...item, currency: defaultCurrency, salesCount: 0, unitsSold: 0, salesTotal: "0" };
+      current.salesCount += item.salesCount;
+      current.unitsSold += item.unitsSold;
+      items.set(key, current);
+      return items;
+    }, new Map<string, AnalyticsData["topItems"][number]>()),
+  ).map(([, item]) => item).sort((a, b) => b.unitsSold - a.unitsSold);
+  const periodLabels: Array<{ value: AnalyticsPeriod; label: string }> = [
+    { value: "day", label: "Jour" },
+    { value: "week", label: "Semaine" },
+    { value: "month", label: "Mois" },
+    { value: "year", label: "Année" },
+  ];
+
+  function movePeriod(direction: -1 | 1) {
+    const current = new Date(`${anchorDate}T12:00:00.000Z`);
+    if (period === "day") current.setUTCDate(current.getUTCDate() + direction);
+    else if (period === "week") current.setUTCDate(current.getUTCDate() + direction * 7);
+    else if (period === "month") {
+      current.setUTCDate(1);
+      current.setUTCMonth(current.getUTCMonth() + direction);
+    } else {
+      current.setUTCDate(1);
+      current.setUTCMonth(0);
+      current.setUTCFullYear(current.getUTCFullYear() + direction);
+    }
+    setAnchorDate(current.toISOString().slice(0, 10));
+  }
+
+  const totalUnits = data?.currencyTotals.reduce((sum, item) => sum + item.unitsSold, 0) ?? 0;
+  const totalSales = data?.currencyTotals.reduce((sum, item) => sum + item.salesCount, 0) ?? 0;
+
+  return <section className="page-section">
+    <PageHeading eyebrow="ARCHIVES ANALYTIQUES" title="Bilan" subtitle="Explorez les ventes passées, comparez les périodes et repérez les pics ou les creux." />
+    <div className="panel analytics-controls">
+      <div className="period-tabs" role="group" aria-label="Période du bilan">
+        {periodLabels.map((option) => <button key={option.value} className={period === option.value ? "is-active" : ""} aria-pressed={period === option.value} onClick={() => setPeriod(option.value)}>{option.label}</button>)}
+      </div>
+      <div className="analytics-date-controls">
+        <button className="small-action" onClick={() => movePeriod(-1)} aria-label="Période précédente">←</button>
+        <label><span>Date de référence</span><input type="date" value={anchorDate} onChange={(event) => { if (event.target.value) setAnchorDate(event.target.value); }} /></label>
+        <button className="small-action" onClick={() => movePeriod(1)} aria-label="Période suivante">→</button>
+        <button className="text-button" onClick={() => setAnchorDate(initialDate)}>Aujourd’hui</button>
+      </div>
+      {pricesEnabled && <label className="analytics-currency"><span>Devise du graphique</span><select value={selectedCurrency} onChange={(event) => setSelectedCurrency(event.target.value)}>{currencyChoices.map((currency) => <option key={currency} value={currency}>{currency}</option>)}</select></label>}
+    </div>
+    {error && <div role="alert" className="notice notice-error">{error}</div>}
+    <div className="analytics-kpis">
+      <Metric label="Ventes sur la période" value={totalSales} detail="Transactions enregistrées" icon="◉" />
+      <Metric label="Unités vendues" value={totalUnits} detail="Toutes devises confondues · quantités" icon="▦" />
+      <Metric label={`Montant · ${selectedCurrency}`} value={pricesEnabled ? money(selectedSummary?.salesTotal ?? 0, selectedCurrency) : "Masqué"} detail={pricesEnabled ? "Sans conversion entre devises" : "Suivi des prix désactivé"} icon="◈" />
+    </div>
+    <div className="panel analytics-chart-panel">
+      <div className="panel-heading"><div><h3>{period === "year" ? "Comparaison mensuelle" : period === "month" ? "Ventes quotidiennes" : period === "week" ? "Ventes de la semaine" : "Ventes par heure"}</h3><p>{data ? `${data.rangeStart} – ${data.rangeEnd} · ${data.timezone}` : "Chargement de la période…"}</p></div><span className="chart-legend"><i />{pricesEnabled ? selectedCurrency : "Transactions"}</span></div>
+      {loading ? <div className="analytics-loading" aria-label="Chargement du bilan" /> : <div className={`analytics-bars analytics-bars-${period}`} role="img" aria-label={`Graphique des ventes par ${period === "year" ? "mois" : period === "day" ? "heure" : "jour"}`}>
+        {bars.map((item) => {
+          const value = pricesEnabled ? item.salesTotal : item.salesCount;
+          const height = value === 0 ? 2 : Math.max(5, (value / maxValue) * 100);
+          const title = pricesEnabled ? money(item.salesTotal, selectedCurrency) : `${item.salesCount} vente(s)`;
+          return <div className="analytics-bar-item" key={item.key} title={`${item.label} · ${title}`}>
+            <span className="analytics-bar-value">{value ? pricesEnabled ? new Intl.NumberFormat("fr-FR", { notation: "compact", maximumFractionDigits: 1 }).format(value) : item.salesCount : ""}</span>
+            <div className="analytics-bar-track"><span style={{ height: `${height}%` }} /></div>
+            <small>{item.label}</small>
+          </div>;
+        })}
+      </div>}
+      {!loading && !activeBars.length && <div className="analytics-empty">Aucune vente enregistrée sur cette période.</div>}
+      {!loading && activeBars.length > 0 && <div className="analytics-highlights">
+        {bestBar && <div><span>Pic de ventes</span><strong>{bestBar.label} · {pricesEnabled ? money(bestBar.salesTotal, selectedCurrency) : `${bestBar.salesCount} vente(s)`}</strong></div>}
+        {slowBar && <div><span>Période la plus calme</span><strong>{slowBar.label} · {pricesEnabled ? money(slowBar.salesTotal, selectedCurrency) : `${slowBar.salesCount} vente(s)`}</strong></div>}
+      </div>}
+    </div>
+    <div className="panel analytics-products">
+      <div className="panel-heading"><div><h3>Meilleurs articles</h3><p>Classés par unités vendues · {selectedCurrency}</p></div></div>
+      {topItems.length ? <div className="analytics-product-list">{topItems.slice(0, 10).map((item, index) => <article className="analytics-product-row" key={`${item.category}-${item.brand}-${item.model}-${item.currency}`}>
+        <span className="analytics-rank">{index + 1}</span><div><strong>{item.brand} {item.model}</strong><small>{item.category} · {item.salesCount} vente(s)</small></div><span className="analytics-product-quantity">{item.unitsSold} u.</span><b>{pricesEnabled ? money(item.salesTotal, item.currency) : "—"}</b>
+      </article>)}</div> : <div className="analytics-empty">Aucun article vendu dans cette devise sur la période choisie.</div>}
+    </div>
+  </section>;
+}
+
 function SalesDetail({ lines, currency }: { lines: Report["salesDetail"]; currency: string }) {
   if (!lines.length) return <div className="small-empty">Aucune vente sur cette période.</div>;
-  return <div className="detail-list">{lines.map((line, index) => <div className="detail-row" key={`${line.brand}-${line.model}-${line.category}-${index}`}><span className="detail-dot" /><div><strong>{line.brand} {line.model}</strong><small>{line.category} · {line.quantity} vendu(s)</small></div><b>{money(line.amount, currency)}</b></div>)}</div>;
+  return <div className="detail-list">{lines.map((line, index) => <div className="detail-row" key={`${line.brand}-${line.model}-${line.category}-${index}`}><span className="detail-dot" /><div><strong>{line.brand} {line.model}</strong><small>{line.category} · {line.quantity} vendu(s)</small></div><b>{money(line.amount, line.currency ?? currency)}</b></div>)}</div>;
 }

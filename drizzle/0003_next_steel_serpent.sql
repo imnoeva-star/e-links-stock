@@ -1,0 +1,7 @@
+ALTER TABLE "sale_lines" ADD COLUMN "currency" varchar(3) DEFAULT 'CDF' NOT NULL;--> statement-breakpoint
+ALTER TABLE "sales" ADD COLUMN "currency" varchar(3) DEFAULT 'CDF' NOT NULL;--> statement-breakpoint
+ALTER TABLE "stock_items" ADD COLUMN "currency" varchar(3) DEFAULT 'CDF' NOT NULL;--> statement-breakpoint
+ALTER TABLE "sale_lines" ADD CONSTRAINT "sale_lines_currency_ck" CHECK ("sale_lines"."currency" in ('CDF', 'USD', 'EUR'));--> statement-breakpoint
+ALTER TABLE "sales" ADD CONSTRAINT "sales_currency_ck" CHECK ("sales"."currency" in ('CDF', 'USD', 'EUR'));--> statement-breakpoint
+ALTER TABLE "stock_items" ADD CONSTRAINT "stock_items_currency_ck" CHECK ("stock_items"."currency" in ('CDF', 'USD', 'EUR'));--> statement-breakpoint
+UPDATE "daily_reports" AS report SET "payload" = jsonb_set(jsonb_set(jsonb_set(report."payload", '{currency}', '"CDF"'::jsonb, true), '{currencyTotals}', jsonb_build_array(jsonb_build_object('currency', 'CDF', 'salesCount', COALESCE(report."payload"->'salesCount', '0'::jsonb), 'salesTotal', COALESCE(report."payload"->'salesTotal', '"0"'::jsonb))), true), '{salesDetail}', COALESCE((SELECT jsonb_agg(line.value || jsonb_build_object('currency', 'CDF')) FROM jsonb_array_elements(COALESCE(report."payload"->'salesDetail', '[]'::jsonb)) AS line(value)), '[]'::jsonb), true) WHERE report."payload" ? 'salesTotal';

@@ -1,5 +1,5 @@
 import { and, eq, gte, lt, sql } from "drizzle-orm";
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { assertSameOrigin, handleApiError, readJson } from "@/lib/api";
 import { getSession } from "@/lib/auth";
@@ -59,11 +59,36 @@ export async function GET() {
     const session = await getSession();
     if (!session) return NextResponse.json({ error: "Authentification requise." }, { status: 401 });
     if (session.role !== "admin") return NextResponse.json({ error: "Rapports réservés à l'Admin." }, { status: 403 });
-    const [report] = await db.select().from(dailyReports)
+    const [report] = await db.select({
+      reportDate: dailyReports.reportDate,
+      payload: dailyReports.payload,
+      sentAt: dailyReports.sentAt,
+      scheduledAt: dailyReports.scheduledAt,
+    }).from(dailyReports)
       .where(eq(dailyReports.shopId, session.shopId))
       .orderBy(sql`${dailyReports.reportDate} desc`)
       .limit(1);
-    return NextResponse.json({ report: report ?? null });
+    const [delivery] = report ? await db.select({
+      status: notificationOutbox.status,
+      lastError: notificationOutbox.lastError,
+      createdAt: notificationOutbox.createdAt,
+      sentAt: notificationOutbox.sentAt,
+    }).from(notificationOutbox)
+      .where(and(
+        eq(notificationOutbox.shopId, session.shopId),
+        eq(notificationOutbox.kind, "daily_report"),
+      ))
+      .orderBy(sql`${notificationOutbox.createdAt} desc`)
+      .limit(1) : [];
+    return NextResponse.json({
+      report: report?.payload ?? null,
+      telegramDelivery: delivery ?? (report ? {
+        status: report.sentAt ? "sent" : "pending",
+        lastError: null,
+        createdAt: report.scheduledAt,
+        sentAt: report.sentAt,
+      } : null),
+    });
   } catch (error) {
     return handleApiError(error);
   }
@@ -94,32 +119,38 @@ export async function POST(request: Request) {
     const [shop] = await db.select({
       currency: shops.currency,
       timezone: shops.timezone,
-    }).from(shops).where(and(eq(shops.id, shopId), eq(shops.active, true))).limit(1);
+      telegramChatId: shopSettings.telegramChatId,
+    }).from(shops)
+      .innerJoin(shopSettings, eq(shopSettings.shopId, shops.id))
+      .where(and(eq(shops.id, shopId), eq(shops.active, true)))
+      .limit(1);
     if (!shop) return NextResponse.json({ error: "Boutique introuvable." }, { status: 404 });
 
     const reportDate = localDateKey(new Date(), shop.timezone);
     const start = localDayStart(reportDate, shop.timezone);
     const now = new Date();
-    const [salesSummary] = await db.select({
-      count: sql<number>`count(distinct ${sales.id})::int`,
+    const salesSummary = await db.select({
+      currency: sales.currency,
+      count: sql<number>`count(${sales.id})::int`,
       total: sql<string>`coalesce(sum(${sales.totalAmount}), 0)::text`,
     }).from(sales).where(and(
       eq(sales.shopId, shopId),
       gte(sales.createdAt, start),
       lt(sales.createdAt, now),
-    ));
+    )).groupBy(sales.currency);
 
     const [salesDetail, movements, currentStock] = await Promise.all([
       db.select({
         category: saleLines.categoryName,
         brand: saleLines.brandName,
         model: saleLines.modelName,
+        currency: saleLines.currency,
         quantity: sql<number>`sum(${saleLines.quantity})::int`,
         amount: sql<string>`coalesce(sum(${saleLines.lineTotal}), 0)::text`,
       }).from(saleLines)
         .innerJoin(sales, and(eq(sales.shopId, saleLines.shopId), eq(sales.id, saleLines.saleId)))
         .where(and(eq(sales.shopId, shopId), gte(sales.createdAt, start), lt(sales.createdAt, now)))
-        .groupBy(saleLines.categoryName, saleLines.brandName, saleLines.modelName),
+        .groupBy(saleLines.categoryName, saleLines.brandName, saleLines.modelName, saleLines.currency),
       db.select({
         stockItemId: stockMovements.stockItemId,
         added: sql<number>`coalesce(sum(case when ${stockMovements.quantityDelta} > 0 then ${stockMovements.quantityDelta} else 0 end), 0)::int`,
@@ -159,18 +190,26 @@ export async function POST(request: Request) {
       };
     });
     const urgentItems = stockState.filter((item) => item.quantity === 0 || item.quantity <= item.threshold);
+    const currencyTotals = salesSummary.map((item) => ({
+      currency: item.currency,
+      salesCount: item.count,
+      salesTotal: item.total,
+    }));
     const payload = {
       reportDate,
       currency: shop.currency,
       generatedAt: now.toISOString(),
-      salesCount: salesSummary?.count ?? 0,
-      salesTotal: salesSummary?.total ?? "0",
+      salesCount: currencyTotals.reduce((sum, item) => sum + item.salesCount, 0),
+      salesTotal: currencyTotals.length === 1 ? currencyTotals[0].salesTotal : "0",
+      currencyTotals,
       salesDetail,
       stock: stockState,
       urgentItems,
     };
 
-    const reportDedupeKey = `report:${reportDate}`;
+    const reportDedupeKey = isCron
+      ? `report:${reportDate}`
+      : `report:${reportDate}:manual:${randomUUID()}`;
     await db.transaction(async (tx) => {
       await tx.insert(dailyReports).values({
         shopId,
@@ -191,8 +230,25 @@ export async function POST(request: Request) {
     });
 
     let deliveryProcessingFailed = false;
+    let notification: {
+      status: string;
+      lastError: string | null;
+      sentAt: Date | null;
+      createdAt: Date;
+    } | undefined;
     try {
-      await drainTelegramOutbox(shopId, 10);
+      await drainTelegramOutbox(shopId, 1, reportDedupeKey);
+      [notification] = await db.select({
+        status: notificationOutbox.status,
+        lastError: notificationOutbox.lastError,
+        sentAt: notificationOutbox.sentAt,
+        createdAt: notificationOutbox.createdAt,
+      })
+        .from(notificationOutbox)
+        .where(and(
+          eq(notificationOutbox.shopId, shopId),
+          eq(notificationOutbox.dedupeKey, reportDedupeKey),
+        )).limit(1);
     } catch (error) {
       deliveryProcessingFailed = true;
       console.error("[telegram] could not process daily report notification", {
@@ -200,30 +256,28 @@ export async function POST(request: Request) {
         error: error instanceof Error ? error.message : "Erreur inconnue.",
       });
     }
-    const [notification] = await db.select({
-      status: notificationOutbox.status,
-      lastError: notificationOutbox.lastError,
-    })
-      .from(notificationOutbox)
-      .where(and(
-        eq(notificationOutbox.shopId, shopId),
-        eq(notificationOutbox.dedupeKey, reportDedupeKey),
-      )).limit(1);
     if (notification?.status === "sent") {
-      await db.update(dailyReports).set({ sentAt: new Date() })
-        .where(and(eq(dailyReports.shopId, shopId), eq(dailyReports.reportDate, reportDate)));
+      try {
+        await db.update(dailyReports).set({ sentAt: notification.sentAt ?? new Date() })
+          .where(and(eq(dailyReports.shopId, shopId), eq(dailyReports.reportDate, reportDate)));
+      } catch (error) {
+        console.error("[reports] could not update sent timestamp", {
+          shopId,
+          reportDate,
+          error: error instanceof Error ? error.message : "Erreur inconnue.",
+        });
+      }
     }
 
-    const [telegramSettings] = await db.select({ chatId: shopSettings.telegramChatId })
-      .from(shopSettings).where(eq(shopSettings.shopId, shopId)).limit(1);
     return NextResponse.json({
       report: payload,
       telegramDelivery: {
-        status: notification?.status ?? "pending",
+        status: notification?.status ?? (deliveryProcessingFailed ? "retrying" : "pending"),
         lastError: notification?.lastError
           ?? (deliveryProcessingFailed ? "Traitement impossible; consultez les journaux serveur." : null),
         botConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim()),
-        destinationConfigured: Boolean(telegramSettings?.chatId),
+        destinationConfigured: Boolean(shop.telegramChatId),
+        sentAt: notification?.sentAt ?? null,
       },
     });
   } catch (error) {
@@ -236,13 +290,17 @@ function formatReport(report: {
   currency: string;
   salesCount: number;
   salesTotal: string;
-  salesDetail: Array<{ category: string; brand: string; model: string; quantity: number; amount: string }>;
+  currencyTotals?: Array<{ currency: string; salesCount: number; salesTotal: string }>;
+  salesDetail: Array<{ category: string; brand: string; model: string; quantity: number; amount: string; currency: string }>;
   stock: Array<{ category: string; brand: string; model: string; quantity: number; threshold: number; startOfDay: number; addedToday: number }>;
   urgentItems: Array<{ category: string; brand: string; model: string; quantity: number; threshold: number }>;
 }) {
   const details = report.salesDetail.length
-    ? report.salesDetail.map((line) => `• ${line.brand} ${line.model} — ${line.category}: ${line.quantity} (${line.amount} ${report.currency})`).join("\n")
+    ? report.salesDetail.map((line) => `• ${line.brand} ${line.model} — ${line.category}: ${line.quantity} (${line.amount} ${line.currency})`).join("\n")
     : "Aucune vente.";
+  const totals = report.currencyTotals?.length
+    ? report.currencyTotals.map((item) => `${item.salesTotal} ${item.currency}`).join(" · ")
+    : `${report.salesTotal} ${report.currency}`;
   const urgent = report.urgentItems.length
     ? report.urgentItems.map((item) => `• ${item.brand} ${item.model} — ${item.category}: ${item.quantity} restant(s), seuil ${item.threshold}`).join("\n")
     : "Aucun article sous le seuil.";
@@ -251,7 +309,7 @@ function formatReport(report: {
     : "Aucune fiche active.";
   const message = [
     `📊 Rapport E-Links — ${report.reportDate}`,
-    `Ventes : ${report.salesCount} | Total : ${report.salesTotal} ${report.currency}`,
+    `Ventes : ${report.salesCount} | Total : ${totals}`,
     "",
     "Détail des ventes :",
     details,

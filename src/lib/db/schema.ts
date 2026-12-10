@@ -19,8 +19,8 @@ import { sql } from "drizzle-orm";
 export const shops = pgTable("shops", {
   id: uuid("id").defaultRandom().primaryKey(),
   name: varchar("name", { length: 120 }).notNull(),
-  currency: varchar("currency", { length: 3 }).notNull().default("XOF"),
-  timezone: varchar("timezone", { length: 80 }).notNull().default("Africa/Abidjan"),
+  currency: varchar("currency", { length: 3 }).notNull().default("CDF"),
+  timezone: varchar("timezone", { length: 80 }).notNull().default("Africa/Kinshasa"),
   active: boolean("active").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -58,6 +58,44 @@ export const shopSettings = pgTable("shop_settings", {
   reportTime: varchar("report_time", { length: 5 }).notNull().default("20:00"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const pendingSignups = pgTable("pending_signups", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  email: varchar("email", { length: 254 }).notNull().unique(),
+  fullName: varchar("full_name", { length: 120 }).notNull(),
+  shopName: varchar("shop_name", { length: 120 }).notNull(),
+  passwordHash: text("password_hash").notNull(),
+  currency: varchar("currency", { length: 3 }).notNull().default("CDF"),
+  timezone: varchar("timezone", { length: 80 }).notNull().default("Africa/Kinshasa"),
+  codeHash: varchar("code_hash", { length: 64 }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  sendAvailableAt: timestamp("send_available_at", { withTimezone: true }).notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("pending_signups_expires_at_idx").on(table.expiresAt),
+  check("pending_signups_currency_ck", sql`${table.currency} in ('CDF', 'USD', 'EUR')`),
+  check("pending_signups_attempts_ck", sql`${table.attempts} >= 0`),
+]);
+
+export const shopSubscriptions = pgTable("shop_subscriptions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  shopId: uuid("shop_id").notNull().references(() => shops.id, { onDelete: "cascade" }),
+  planName: varchar("plan_name", { length: 80 }).notNull(),
+  status: varchar("status", { length: 16 })
+    .$type<"trialing" | "active" | "past_due" | "suspended" | "cancelled">()
+    .notNull(),
+  startsAt: timestamp("starts_at", { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  graceDays: integer("grace_days").notNull().default(7),
+  notes: varchar("notes", { length: 500 }),
+  createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("shop_subscriptions_shop_created_at_idx").on(table.shopId, table.createdAt),
+  check("shop_subscriptions_status_ck", sql`${table.status} in ('trialing', 'active', 'past_due', 'suspended', 'cancelled')`),
+  check("shop_subscriptions_grace_days_ck", sql`${table.graceDays} between 0 and 30`),
+]);
 
 export const categories = pgTable(
   "categories",
@@ -119,6 +157,7 @@ export const stockItems = pgTable(
     modelId: uuid("model_id").notNull(),
     quantity: integer("quantity").notNull().default(0),
     unitPrice: numeric("unit_price", { precision: 12, scale: 2 }),
+    currency: varchar("currency", { length: 3 }).notNull().default("CDF"),
     lowStockThreshold: integer("low_stock_threshold").notNull().default(0),
     active: boolean("active").notNull().default(true),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -140,6 +179,7 @@ export const stockItems = pgTable(
     check("stock_items_quantity_nonnegative_ck", sql`${table.quantity} >= 0`),
     check("stock_items_threshold_nonnegative_ck", sql`${table.lowStockThreshold} >= 0`),
     check("stock_items_price_nonnegative_ck", sql`${table.unitPrice} is null or ${table.unitPrice} >= 0`),
+    check("stock_items_currency_ck", sql`${table.currency} in ('CDF', 'USD', 'EUR')`),
   ],
 );
 
@@ -151,12 +191,14 @@ export const sales = pgTable(
     sellerId: uuid("seller_id").notNull().references(() => users.id),
     idempotencyKey: varchar("idempotency_key", { length: 80 }).notNull(),
     totalAmount: numeric("total_amount", { precision: 14, scale: 2 }).notNull().default("0"),
+    currency: varchar("currency", { length: 3 }).notNull().default("CDF"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     unique("sales_shop_idempotency_uq").on(table.shopId, table.idempotencyKey),
     uniqueIndex("sales_shop_id_uq").on(table.shopId, table.id),
     index("sales_shop_created_at_idx").on(table.shopId, table.createdAt),
+    check("sales_currency_ck", sql`${table.currency} in ('CDF', 'USD', 'EUR')`),
     foreignKey({
       columns: [table.shopId, table.sellerId],
       foreignColumns: [shopMemberships.shopId, shopMemberships.userId],
@@ -178,6 +220,7 @@ export const saleLines = pgTable(
     quantity: integer("quantity").notNull(),
     unitPrice: numeric("unit_price", { precision: 12, scale: 2 }),
     lineTotal: numeric("line_total", { precision: 14, scale: 2 }),
+    currency: varchar("currency", { length: 3 }).notNull().default("CDF"),
   },
   (table) => [
     uniqueIndex("sale_lines_shop_id_uq").on(table.shopId, table.id),
@@ -192,6 +235,7 @@ export const saleLines = pgTable(
       name: "sale_lines_shop_stock_fk",
     }),
     check("sale_lines_quantity_positive_ck", sql`${table.quantity} > 0`),
+    check("sale_lines_currency_ck", sql`${table.currency} in ('CDF', 'USD', 'EUR')`),
   ],
 );
 

@@ -146,7 +146,7 @@ export async function sendTelegramMessage(chatId: string, text: string) {
   return callTelegramApi("sendMessage", { chat_id: chatId, text });
 }
 
-export async function drainTelegramOutbox(shopId: string, limit = 10) {
+export async function drainTelegramOutbox(shopId: string, limit = 10, dedupeKey?: string) {
   if (!process.env.TELEGRAM_BOT_TOKEN?.trim()) {
     console.warn("[telegram] outbox skipped", { shopId, reason: "bot_token_missing" });
     return;
@@ -172,6 +172,7 @@ export async function drainTelegramOutbox(shopId: string, limit = 10) {
       eq(notificationOutbox.shopId, shopId),
       eq(notificationOutbox.status, "pending"),
       lte(notificationOutbox.nextAttemptAt, new Date()),
+      ...(dedupeKey ? [eq(notificationOutbox.dedupeKey, dedupeKey)] : []),
     ))
     .orderBy(notificationOutbox.createdAt)
     .limit(limit);

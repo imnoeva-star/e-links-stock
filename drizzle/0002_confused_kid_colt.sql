@@ -1,0 +1,1 @@
+ALTER TABLE "shops" ALTER COLUMN "timezone" SET DEFAULT 'Africa/Kinshasa';

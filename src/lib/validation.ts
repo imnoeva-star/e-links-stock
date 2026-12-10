@@ -15,13 +15,32 @@ export const setupSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
   password,
   currency: currency.default("CDF"),
-  timezone: z.string().trim().min(1).max(80).default("Africa/Abidjan"),
+  timezone: z.string().trim().min(1).max(80).default("Africa/Kinshasa"),
+});
+
+export const signupSchema = setupSchema;
+
+export const signupVerificationSchema = z.object({
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+  code: z.string().regex(/^\d{6}$/),
 });
 
 export const loginSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
   password: z.string().min(1).max(128),
   shopId: uuid.optional(),
+});
+
+export const platformSubscriptionUpdateSchema = z.object({
+  shopId: uuid,
+  planName: z.string().trim().min(1).max(80),
+  status: z.enum(["trialing", "active", "past_due", "suspended", "cancelled"]),
+  expiresAt: z.string().datetime().nullable(),
+  notes: z.string().trim().max(500).optional(),
+});
+
+export const platformSignupResendSchema = z.object({
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
 });
 
 export const catalogCreateSchema = z.discriminatedUnion("kind", [
@@ -34,6 +53,7 @@ export const catalogCreateSchema = z.discriminatedUnion("kind", [
     modelId: uuid,
     quantity: z.number().int().min(0).max(10000000).default(0),
     unitPrice: optionalPrice,
+    currency,
     lowStockThreshold: z.number().int().min(0).max(10000000).default(0),
   }),
 ]);
@@ -48,6 +68,7 @@ export const catalogUpdateSchema = z.discriminatedUnion("kind", [
     categoryId: uuid.optional(),
     modelId: uuid.optional(),
     unitPrice: optionalPrice,
+    currency: currency.optional(),
     lowStockThreshold: z.number().int().min(0).max(10000000).optional(),
     active: z.boolean().optional(),
   }),

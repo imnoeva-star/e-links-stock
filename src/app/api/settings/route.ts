@@ -1,4 +1,4 @@
-import { and, desc, eq, ne } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { assertSameOrigin, handleApiError, readJson } from "@/lib/api";
 import { getSession } from "@/lib/auth";
@@ -32,14 +32,13 @@ export async function GET() {
       });
     }
     const [delivery] = await db.select({
+      kind: notificationOutbox.kind,
       status: notificationOutbox.status,
       lastError: notificationOutbox.lastError,
       createdAt: notificationOutbox.createdAt,
+      sentAt: notificationOutbox.sentAt,
     }).from(notificationOutbox)
-      .where(and(
-        eq(notificationOutbox.shopId, session.shopId),
-        ne(notificationOutbox.status, "sent"),
-      ))
+      .where(eq(notificationOutbox.shopId, session.shopId))
       .orderBy(desc(notificationOutbox.createdAt))
       .limit(1);
     return NextResponse.json({

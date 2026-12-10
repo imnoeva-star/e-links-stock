@@ -50,6 +50,7 @@ export async function POST(request: Request) {
 
     const origin = getPublicOrigin(request);
     let reportsQueued = 0;
+    let reportsFailed = 0;
     for (const shop of shopsToCheck) {
       try {
         const local = localParts(now, shop.timezone);
@@ -59,7 +60,17 @@ export async function POST(request: Request) {
             eq(dailyReports.shopId, shop.shopId),
             eq(dailyReports.reportDate, local.date),
           )).limit(1);
-        if (local.time >= shop.reportTime && !existingReport?.scheduledAt) {
+        const due = local.time >= shop.reportTime && !existingReport?.scheduledAt;
+        console.info("[cron] shop schedule checked", {
+          shopId: shop.shopId,
+          timezone: shop.timezone,
+          localDate: local.date,
+          localTime: local.time,
+          configuredTime: shop.reportTime,
+          scheduledAt: existingReport?.scheduledAt?.toISOString() ?? null,
+          action: due ? "generate_report" : "not_due_or_already_scheduled",
+        });
+        if (due) {
           const response = await fetch(`${origin}/api/reports/daily`, {
             method: "POST",
             headers: {
@@ -71,9 +82,21 @@ export async function POST(request: Request) {
             cache: "no-store",
           });
           if (!response.ok) {
+            reportsFailed += 1;
             console.error("[cron] scheduled daily report failed", { shopId: shop.shopId, status: response.status });
           } else {
             reportsQueued += 1;
+            const result: unknown = await response.json().catch(() => null);
+            const delivery = typeof result === "object" && result !== null && "telegramDelivery" in result
+              ? result.telegramDelivery
+              : null;
+            console.info("[cron] scheduled daily report generated", {
+              shopId: shop.shopId,
+              reportDate: local.date,
+              telegramStatus: typeof delivery === "object" && delivery !== null && "status" in delivery
+                ? delivery.status
+                : "unknown",
+            });
           }
         }
         await drainTelegramOutbox(shop.shopId, 20);
@@ -82,11 +105,23 @@ export async function POST(request: Request) {
           shopId: shop.shopId,
           error: error instanceof Error ? error.message : "Erreur inconnue.",
         });
+        reportsFailed += 1;
       }
     }
 
-    console.info("[cron] processing complete", { reportsQueued, shopsChecked: shopsToCheck.length });
-    return NextResponse.json({ ok: true, reportsQueued, shopsChecked: shopsToCheck.length });
+    console.info("[cron] processing complete", {
+      reportsQueued,
+      reportsFailed,
+      shopsChecked: shopsToCheck.length,
+      checkedAt: now.toISOString(),
+    });
+    return NextResponse.json({
+      ok: reportsFailed === 0,
+      reportsQueued,
+      reportsFailed,
+      shopsChecked: shopsToCheck.length,
+      checkedAt: now.toISOString(),
+    }, { status: reportsFailed === 0 ? 200 : 503 });
   } catch (error) {
     return handleApiError(error);
   }

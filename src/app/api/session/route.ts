@@ -1,4 +1,4 @@
-import { count, eq } from "drizzle-orm";
+import { count } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { handleApiError } from "@/lib/api";
 import { getSession } from "@/lib/auth";
@@ -11,7 +11,7 @@ export async function GET() {
   try {
     const session = await getSession();
     if (session) return NextResponse.json({ session, setupRequired: false });
-    const [{ value }] = await db.select({ value: count() }).from(shops).where(eq(shops.active, true));
+    const [{ value }] = await db.select({ value: count() }).from(shops);
     return NextResponse.json({ session: null, setupRequired: value === 0 });
   } catch (error) {
     return handleApiError(error);

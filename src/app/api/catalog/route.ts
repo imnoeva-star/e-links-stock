@@ -48,6 +48,7 @@ export async function GET() {
         modelId: stockItems.modelId,
         quantity: stockItems.quantity,
         unitPrice: stockItems.unitPrice,
+        currency: stockItems.currency,
         lowStockThreshold: stockItems.lowStockThreshold,
         active: sql<boolean>`${stockItems.active} and ${categories.active} and ${deviceModels.active} and ${brands.active}`,
         categoryName: categories.name,
@@ -115,6 +116,7 @@ export async function POST(request: Request) {
         modelId: input.modelId,
         quantity: input.quantity,
         unitPrice: input.unitPrice == null ? null : String(input.unitPrice),
+        currency: input.currency,
         lowStockThreshold: input.lowStockThreshold,
       }).returning();
       if (item.quantity > 0) {
@@ -201,6 +203,7 @@ export async function PATCH(request: Request) {
         categoryId: nextCategoryId,
         modelId: nextModelId,
         ...(input.unitPrice !== undefined ? { unitPrice: input.unitPrice === null ? null : String(input.unitPrice) } : {}),
+        ...(input.currency !== undefined ? { currency: input.currency } : {}),
         ...(input.lowStockThreshold !== undefined ? { lowStockThreshold: input.lowStockThreshold } : {}),
         ...(input.active !== undefined ? { active: input.active } : {}),
         updatedAt: new Date(),

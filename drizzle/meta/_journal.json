@@ -15,6 +15,34 @@
       "when": 1796684086328,
       "tag": "0001_peaceful_mantis",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796878636753,
+      "tag": "0002_confused_kid_colt",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796882660341,
+      "tag": "0003_next_steel_serpent",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796882945280,
+      "tag": "0004_pink_bromley",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796884929398,
+      "tag": "0005_cultured_infant_terrible",
+      "breakpoints": true
     }
   ]
 }

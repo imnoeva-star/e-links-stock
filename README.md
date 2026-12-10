@@ -10,12 +10,18 @@ Application indépendante de gestion multi-boutiques pour stocks, ventes, alerte
 ## Démarrage local
 
 1. Installer les paquets : `npm install`
-2. Copier `.env.example` vers `.env.local` et renseigner `DATABASE_URL`, `SESSION_SECRET` (au moins 32 caractères) et `CRON_SECRET`. Pour Neon, utiliser l’URL pooled dans `DATABASE_URL` et, si disponible, l’URL directe dans `DATABASE_URL_UNPOOLED` pour les migrations.
+2. Copier `.env.example` vers `.env.local` et renseigner `DATABASE_URL`, `SESSION_SECRET` (au moins 32 caractères), `CRON_SECRET`, `RESEND_API_KEY` et `EMAIL_FROM`. Pour Neon, utiliser l’URL pooled dans `DATABASE_URL` et, si disponible, l’URL directe dans `DATABASE_URL_UNPOOLED` pour les migrations.
 3. Générer puis appliquer les migrations : `npm run db:generate`, puis `npm run db:migrate`
 4. Lancer l’application : `npm run dev`
-5. Ouvrir `http://localhost:3000` et créer la première boutique et son compte Admin.
+5. Ouvrir `http://localhost:3000`, créer une boutique et confirmer l’adresse e-mail avec le code envoyé. Un essai de 7 jours est ouvert automatiquement.
 
-Les variables d’environnement sont lues côté serveur. `TELEGRAM_BOT_TOKEN` est facultatif au démarrage ; il est requis pour envoyer les notifications. Dans **Paramètres**, l’Admin peut activer le webhook Telegram, ouvrir le bot et envoyer `/start` pour obtenir le Chat ID, puis enregistrer celui-ci et tester l’envoi. Le jeton du bot n’est jamais stocké dans la base.
+Les variables d’environnement sont lues côté serveur. Configurez dans Resend un expéditeur vérifié et affectez-le à `EMAIL_FROM`. `TELEGRAM_BOT_TOKEN` est facultatif au démarrage ; il est requis pour envoyer les notifications. Le bot central E-Links utilise un `chat_id` distinct par boutique, défini dans ses paramètres.
+
+## Console plateforme
+
+Créez et confirmez d’abord le compte opérateur, puis ajoutez son adresse e-mail à `PLATFORM_ADMIN_EMAILS` (adresses séparées par des virgules) dans l’environnement serveur. Après redémarrage, cet opérateur choisit **Super-admin** sur l’écran de connexion. Cette session est séparée des sessions boutique. La console ne révèle que les propriétaires, métadonnées des boutiques et abonnements ; les stocks et ventes restent isolés. Les abonnements sont gérés manuellement ; l’accès reste ouvert jusqu’à 7 jours après l’échéance, sauf suspension manuelle.
+
+Avant le déploiement de cette version, appliquez la migration `0005_cultured_infant_terrible` avec une connexion directe/non poolée. Elle crée les demandes de confirmation et l’historique d’abonnement, et donne un abonnement actif sans échéance aux boutiques déjà existantes. Ne déployez pas le nouveau code avant cette migration.
 
 ## Tâches planifiées
 
@@ -23,7 +29,7 @@ Le workflow GitHub Actions `.github/workflows/daily-reports.yml` appelle `POST /
 
 ## Déploiement Render
 
-Le Blueprint `render.yaml` crée un service web gratuit, utilise `/api/health` pour son contrôle de santé et demande les secrets directement dans Render. Le dépôt ne contient aucune valeur de `.env.local`. Ajouter `TELEGRAM_BOT_TOKEN` dans les variables du service Render pour activer le bot. La connexion et l’envoi de test sont accessibles dans **Paramètres** après connexion comme Admin.
+Le Blueprint `render.yaml` crée un service web gratuit, utilise `/api/health` pour son contrôle de santé et demande les secrets directement dans Render. Le dépôt ne contient aucune valeur de `.env.local`. Ajouter `TELEGRAM_BOT_TOKEN`, `RESEND_API_KEY`, `EMAIL_FROM` et `PLATFORM_ADMIN_EMAILS` aux variables du service Render. La connexion et l’envoi de test Telegram sont accessibles dans **Paramètres** après connexion comme Admin.
 
 Render est connecté à un autre compte GitHub dans l’espace actuel. Pour déployer sans modifier ce lien, utiliser l’URL du dépôt public lors de la création du Blueprint. Après création du service, ajouter son Deploy Hook au secret GitHub Actions `RENDER_DEPLOY_HOOK` ; le workflow de déploiement déclenchera alors les mises à jour après chaque push sur `main`.
 

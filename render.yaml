@@ -17,3 +17,9 @@ services:
         sync: false
       - key: CRON_SECRET
         sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: PLATFORM_ADMIN_EMAILS
+        sync: false

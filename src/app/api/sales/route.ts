@@ -11,7 +11,6 @@ import {
   saleLines,
   sales,
   shopSettings,
-  shops,
   stockItems,
   stockMovements,
   users,
@@ -56,6 +55,7 @@ export async function GET(request: Request) {
       id: sales.id,
       createdAt: sales.createdAt,
       totalAmount: sales.totalAmount,
+      currency: sales.currency,
       sellerName: users.fullName,
       lines: sql`json_agg(json_build_object(
         'category', ${saleLines.categoryName},
@@ -63,7 +63,8 @@ export async function GET(request: Request) {
         'model', ${saleLines.modelName},
         'quantity', ${saleLines.quantity},
         'unitPrice', ${saleLines.unitPrice},
-        'lineTotal', ${saleLines.lineTotal}
+        'lineTotal', ${saleLines.lineTotal},
+        'currency', ${saleLines.currency}
       ))`,
     }).from(sales)
       .innerJoin(saleLines, and(eq(saleLines.shopId, sales.shopId), eq(saleLines.saleId, sales.id)))
@@ -94,9 +95,7 @@ export async function POST(request: Request) {
 
     const [settings] = await db.select({
       pricesEnabled: shopSettings.pricesEnabled,
-      currency: shops.currency,
     }).from(shopSettings)
-      .innerJoin(shops, eq(shops.id, shopSettings.shopId))
       .where(eq(shopSettings.shopId, session.shopId)).limit(1);
     if (!settings) return NextResponse.json({ error: "Paramètres de boutique introuvables." }, { status: 409 });
 
@@ -105,6 +104,7 @@ export async function POST(request: Request) {
         id: stockItems.id,
         quantity: stockItems.quantity,
         unitPrice: stockItems.unitPrice,
+        currency: stockItems.currency,
         threshold: stockItems.lowStockThreshold,
         categoryId: categories.id,
         categoryName: categories.name,
@@ -146,6 +146,7 @@ export async function POST(request: Request) {
         sellerId: session.userId,
         idempotencyKey,
         totalAmount: lineTotal ?? "0",
+        currency: item.currency,
       }).returning({ id: sales.id, createdAt: sales.createdAt });
       const [line] = await tx.insert(saleLines).values({
         shopId: session.shopId,
@@ -157,6 +158,7 @@ export async function POST(request: Request) {
         quantity,
         unitPrice,
         lineTotal,
+        currency: item.currency,
       }).returning({ id: saleLines.id });
       await tx.insert(stockMovements).values({
         shopId: session.shopId,
@@ -179,7 +181,7 @@ export async function POST(request: Request) {
             amount: lineTotal,
             stockRemaining: updatedStock.quantity,
             threshold: item.threshold,
-            currency: settings.currency,
+            currency: item.currency,
           }),
         },
       });

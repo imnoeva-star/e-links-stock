@@ -1,10 +1,11 @@
 import { and, eq } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { assertSameOrigin, handleApiError } from "@/lib/api";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { shopSettings, shops } from "@/lib/db/schema";
-import { getTelegramBot, sendTelegramMessage, TelegramApiError } from "@/lib/telegram";
+import { notificationOutbox, shopSettings, shops } from "@/lib/db/schema";
+import { drainTelegramOutbox, getTelegramBot, TelegramApiError } from "@/lib/telegram";
 
 export const runtime = "nodejs";
 
@@ -28,13 +29,35 @@ export async function POST(request: Request) {
     }
 
     const bot = await getTelegramBot();
-    await sendTelegramMessage(destination.chatId, [
+    const dedupeKey = `telegram-test:${randomUUID()}`;
+    await db.insert(notificationOutbox).values({
+      shopId: session.shopId,
+      dedupeKey,
+      kind: "telegram_test",
+      payload: { message: [
       "🧪 Test Telegram — E-Links Gestion de stock",
       `La connexion de la boutique « ${destination.name} » fonctionne.`,
       "Aucune vente ni donnée de stock n'a été modifiée.",
-    ].join("\n"));
+      ].join("\n") },
+    });
+    await drainTelegramOutbox(session.shopId, 1, dedupeKey);
+    const [delivery] = await db.select({
+      status: notificationOutbox.status,
+      lastError: notificationOutbox.lastError,
+      sentAt: notificationOutbox.sentAt,
+    }).from(notificationOutbox)
+      .where(and(
+        eq(notificationOutbox.shopId, session.shopId),
+        eq(notificationOutbox.dedupeKey, dedupeKey),
+      )).limit(1);
+    if (delivery?.status !== "sent") {
+      return NextResponse.json({
+        error: delivery?.lastError ?? "Le message est en attente d’envoi.",
+        delivery,
+      }, { status: 502 });
+    }
     console.info("[telegram] test message sent", { shopId: session.shopId, botUsername: bot.username ?? "unknown" });
-    return NextResponse.json({ ok: true, botUsername: bot.username ?? null });
+    return NextResponse.json({ ok: true, botUsername: bot.username ?? null, delivery });
   } catch (error) {
     if (error instanceof TelegramApiError) {
       console.error("[telegram] test message failed", { error: error.message });
