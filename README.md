@@ -25,7 +25,7 @@ Avant le déploiement de cette version, appliquez la migration `0005_cultured_in
 
 ## Tâches planifiées
 
-Le workflow GitHub Actions `.github/workflows/daily-reports.yml` appelle `POST /api/cron` toutes les cinq minutes sur `https://e-links-stock.onrender.com`. Définir le secret Actions `CRON_SECRET` à la même valeur que la variable `CRON_SECRET` du service Render. Le service vérifie l’heure locale configurée par boutique, génère le rapport quotidien une seule fois et traite les notifications en attente. L’Admin peut aussi déclencher un rapport depuis l’interface ; la réponse indique explicitement si Telegram a envoyé ou non le rapport.
+Le workflow GitHub Actions `.github/workflows/daily-reports.yml` appelle `POST /api/cron` toutes les cinq minutes sur `https://e-links-stock.onrender.com`. Dans **GitHub → Settings → Secrets and variables → Actions**, créer le secret `CRON_SECRET` avec la même valeur que la variable `CRON_SECRET` du service Render. Sans ce secret, les exécutions planifiées échouent avant d’appeler l’application. Le service vérifie l’heure locale configurée par boutique, génère le rapport quotidien une seule fois et traite les notifications en attente. Les rapports sont générés automatiquement ; aucun déclenchement manuel depuis l’interface n’est nécessaire.
 
 ## Déploiement Render
 

@@ -21,12 +21,6 @@ type Settings = {
   telegramConfiguration?: { botConfigured: boolean; destinationConfigured: boolean } | null;
 };
 type TelegramBotLink = { botUsername: string; link: string };
-type TelegramDeliveryResult = {
-  status: string;
-  lastError: string | null;
-  botConfigured: boolean;
-  destinationConfigured: boolean;
-};
 type ActionNotice = { text: string; error?: boolean };
 type Report = {
   reportDate: string; currency: string; salesCount: number; salesTotal: string;
@@ -35,6 +29,7 @@ type Report = {
   stock: Array<{ id: string; category: string; brand: string; model: string; quantity: number; threshold: number; startOfDay: number; addedToday: number }>;
   urgentItems: Array<{ category: string; brand: string; model: string; quantity: number; threshold: number }>;
 };
+type ReportDelivery = { status: string; lastError: string | null; createdAt: string | null; sentAt: string | null };
 type CatalogData = { categories: Category[]; brands: Brand[]; models: DeviceModel[]; stock: StockItem[] };
 type AnalyticsPeriod = "day" | "week" | "month" | "year";
 type AnalyticsData = {
@@ -135,6 +130,7 @@ export default function StockApp() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [telegramBotLink, setTelegramBotLink] = useState<TelegramBotLink | null>(null);
   const [report, setReport] = useState<Report | null>(null);
+  const [reportDelivery, setReportDelivery] = useState<ReportDelivery | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [filter, setFilter] = useState("");
   const [saleItemId, setSaleItemId] = useState("");
@@ -195,13 +191,15 @@ export default function StockApp() {
       });
       if (session.role === "admin") {
         const [reportData, memberData] = await Promise.all([
-          api<{ report: Report | null }>("/api/reports/daily"),
+          api<{ report: Report | null; telegramDelivery: ReportDelivery | null }>("/api/reports/daily"),
           api<{ members: Member[] }>("/api/members"),
         ]);
         setReport(reportData.report);
+        setReportDelivery(reportData.telegramDelivery);
         setMembers(memberData.members);
       } else {
         setReport(null);
+        setReportDelivery(null);
       }
     } catch (error) {
       showError(error);
@@ -762,29 +760,25 @@ export default function StockApp() {
           </section>}
 
           {page === "reports" && <section className="page-section">
-            <PageHeading eyebrow="ANALYSE" title="Rapports & alertes" subtitle="Récapitulatif des ventes et état du stock de votre boutique." action={<button className="button button-primary" disabled={working} onClick={() => void runAction(
-              () => api<{ telegramDelivery: TelegramDeliveryResult }>("/api/reports/daily", "POST", {}),
-              ({ telegramDelivery }) => {
-                if (telegramDelivery.status === "sent") return { text: "Rapport du jour envoyé via Telegram." };
-                if (!telegramDelivery.botConfigured) return { text: "Rapport généré, mais TELEGRAM_BOT_TOKEN manque dans les variables Render.", error: true };
-                if (!telegramDelivery.destinationConfigured) return { text: "Rapport généré, mais aucun chat Telegram n'est lié à cette boutique.", error: true };
-                return {
-                  text: `Rapport généré, mais l'envoi Telegram est ${telegramDelivery.status}.${telegramDelivery.lastError ? ` ${telegramDelivery.lastError}` : ""}`,
-                  error: true,
-                };
-              },
-            )}>Envoyer le rapport du jour</button>} />
+            <PageHeading eyebrow="ANALYSE" title="Rapports & alertes" subtitle="Récapitulatif quotidien généré automatiquement à l’heure configurée." />
             <div className="report-kpis">
               <Metric label="Ventes du rapport" value={report?.salesCount ?? 0} detail={report?.reportDate ?? "Aucun rapport généré"} icon="◉" />
               <Metric label="Montant des ventes" value={formatReportTotals(report, settings?.currency ?? "CDF")} detail="Par devise · journée du rapport" icon="◈" />
               <Metric label="Alertes de stock" value={report ? reportUrgentItems.length : lowStock.length} detail="Sous le seuil ou épuisés" icon="!" />
             </div>
+            {reportDelivery && <p className={`telegram-status ${reportDelivery.status === "failed" ? "telegram-status-error" : reportDelivery.status === "sent" ? "telegram-status-sent" : "telegram-status-muted"}`}>
+              {reportDelivery.status === "sent"
+                ? `Rapport envoyé automatiquement${reportDelivery.sentAt ? ` le ${new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(reportDelivery.sentAt))}` : ""}.`
+                : reportDelivery.status === "failed"
+                  ? `Échec de l’envoi automatique : ${reportDelivery.lastError ?? "consultez les journaux serveur."}`
+                  : "Rapport généré ; envoi Telegram en attente."}
+            </p>}
             {report ? <div className="report-grid">
               <div className="panel"><div className="panel-heading"><div><h3>Détail des ventes</h3><p>Par modèle, accessoire et devise · {report.reportDate}</p></div></div><SalesDetail lines={reportSalesDetail} currency={report.currency} /></div>
               <div className="panel"><div className="panel-heading"><div><h3>Situation des stocks</h3><p>Départ, entrées et disponible actuel</p></div></div>
                 <div className="report-stock-list">{reportStock.map((item, index) => <div className="report-stock-row" key={`${item.id}-${index}`}><div><strong>{item.brand} {item.model}</strong><small>{item.category}</small></div><div className="report-stock-numbers"><span>Départ <b>{item.startOfDay}</b></span><span>Ajout <b>+{item.addedToday}</b></span><span>Actuel <b className={item.quantity <= item.threshold ? "text-warning" : ""}>{item.quantity}</b></span></div></div>)}</div>
               </div>
-            </div> : <div className="empty-panel"><span className="empty-icon">▤</span><h3>Votre rapport apparaîtra ici</h3><p>Générez le rapport du jour pour voir le détail des ventes, les mouvements et les alertes.</p></div>}
+            </div> : <div className="empty-panel"><span className="empty-icon">▤</span><h3>En attente du rapport automatique</h3><p>Aucun rapport n’a encore été enregistré. La génération est prévue chaque jour à {settings?.reportTime ?? "l’heure configurée"} ({settings?.timezone ?? "fuseau horaire de la boutique"}). Le résultat apparaîtra ici après le prochain passage de l’ordonnanceur.</p></div>}
           </section>}
 
           {page === "analytics" && session.role === "admin" && <AnalyticsView
