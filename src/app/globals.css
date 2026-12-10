@@ -24,6 +24,7 @@ input, select { color: var(--ink); }
 ::selection { color: #fff; background: #5379f5; }
 
 .boot-screen { position: fixed; z-index: 9999; inset: 0; display: grid; place-items: center; overflow: hidden; background: radial-gradient(circle at 50% 42%, rgba(99, 102, 241, .14), transparent 34%), linear-gradient(145deg, #f8fafc, #eef2ff 55%, #f5f3ff); }
+.boot-screen-fallback { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; color: #8bb9fa; font: 900 clamp(2.7rem, 12vw, 4.25rem)/1 system-ui, sans-serif; letter-spacing: -.075em; }
 .boot-screen e-links-intro { position: fixed; inset: 0; z-index: 20; }
 
 .auth-page { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(440px, .95fr); padding: 46px clamp(24px, 7vw, 112px); gap: clamp(32px, 8vw, 130px); align-items: center; background: radial-gradient(ellipse at 2% 2%, rgba(108, 136, 255, .09), transparent 36%), var(--canvas); }
@@ -161,17 +162,17 @@ input, select { color: var(--ink); }
 .stock-low, .stock-zero { color: #bc812c; font-size: 9px; font-weight: 700; white-space: nowrap; }
 .stock-zero { color: #c6585f; }
 .subtle-link { justify-content: flex-start; gap: 6px; margin-top: 12px; color: #7180cc; }
-.quick-actions { display: grid; grid-template-columns: minmax(140px, .8fr) 1fr 1fr; align-items: center; gap: 14px; padding: 15px 19px; border: 1px solid #e9edf5; border-radius: 12px; background: linear-gradient(110deg, #fff, #fafbff); }
-.quick-actions .eyebrow { margin-bottom: 6px; font-size: 8px; }
-.quick-actions h3 { font-size: 12px; }
-.quick-actions > button { display: flex; align-items: center; gap: 10px; padding: 10px; border: 1px solid #edf0f5; border-radius: 10px; background: #fff; text-align: left; transition: border-color .15s, transform .15s; }
+.quick-actions { display: grid; grid-template-columns: minmax(140px, .8fr) 1fr 1fr; align-items: center; gap: 14px; padding: 16px 20px; border: 1px solid #e9edf5; border-radius: 12px; background: linear-gradient(110deg, #fff, #fafbff); }
+.quick-actions .eyebrow { margin-bottom: 7px; font-size: 9px; }
+.quick-actions h3 { font-size: 14px; }
+.quick-actions > button { min-height: 58px; display: flex; align-items: center; gap: 11px; padding: 11px 12px; border: 1px solid #edf0f5; border-radius: 10px; background: #fff; text-align: left; transition: border-color .15s, transform .15s; }
 .quick-actions > button:hover { transform: translateY(-1px); border-color: #d9e0fb; }
-.quick-icon { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 9px; color: #5070e8; background: #eef2ff; }
+.quick-icon { width: 36px; height: 36px; display: grid; flex: 0 0 auto; place-items: center; border-radius: 10px; color: #5070e8; background: #eef2ff; font-size: 16px; }
 .quick-icon-violet { color: #8468dd; background: #f2efff; }
 .quick-actions button > span:nth-child(2) { min-width: 0; flex: 1; }
 .quick-actions button strong, .quick-actions button small { display: block; }
-.quick-actions button strong { color: #556178; font-size: 9px; }
-.quick-actions button small { margin-top: 4px; color: #a0aaba; font-size: 8px; }
+.quick-actions button strong { color: #556178; font-size: 11px; }
+.quick-actions button small { margin-top: 4px; color: #8d99aa; font-size: 9px; }
 .chart-heading { align-items: center; }
 .chart-heading-actions { display: flex; align-items: center; gap: 14px; }
 .chart-legend { display: inline-flex; align-items: center; gap: 7px; color: #8b97a8; font-size: 9px; white-space: nowrap; }
@@ -334,6 +335,10 @@ input, select { color: var(--ink); }
 .empty-panel h3 { margin: 13px 0 4px; color: #4c5a71; font: 700 14px Manrope, sans-serif; }
 .empty-panel p { max-width: 350px; margin: 0; color: #98a3b1; font-size: 10px; line-height: 1.7; }
 .settings-grid { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 15px; }
+.report-time-field { display: grid; gap: 8px; color: #526078; font-size: 12px; font-weight: 600; }
+.report-time-selects { width: min(100%, 220px); display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 9px; }
+.report-time-selects select { text-align: center; font-variant-numeric: tabular-nums; }
+.report-time-separator { color: #657187; font-size: 17px; }
 .toggle-row { display: flex !important; align-items: center; justify-content: space-between; gap: 15px !important; padding: 10px 0; border-top: 1px solid #f0f2f5; border-bottom: 1px solid #f0f2f5; }
 .toggle-row strong, .toggle-row small { display: block; }
 .toggle-row strong { color: #526078; font-size: 10px; }
@@ -436,9 +441,9 @@ input, select { color: var(--ink); }
   .overview-grid, .sale-layout, .report-grid, .settings-grid, .catalog-grid { grid-template-columns: 1fr; }
   .quick-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 12px; }
   .quick-actions > div { grid-column: 1 / -1; }
-  .quick-actions > button { width: 100%; min-width: 0; gap: 7px; padding: 8px; }
-  .quick-actions button strong { font-size: 8px; }
-  .quick-actions button small { font-size: 7px; }
+  .quick-actions > button { width: 100%; min-width: 0; gap: 9px; padding: 10px; }
+  .quick-actions button strong { font-size: 11px; }
+  .quick-actions button small { font-size: 9px; }
   .panel { padding: 15px; }
   .chart-heading { align-items: flex-start; }
   .chart-heading-actions { flex-direction: column; align-items: flex-end; gap: 7px; }
@@ -560,9 +565,11 @@ input, select { color: var(--ink); }
   .report-stock-row { align-items: flex-start; flex-direction: column; }
   .report-stock-numbers { width: 100%; justify-content: space-between; }
   .date-badge { font-size: 9px; }
-  .quick-actions { gap: 6px; padding: 10px; }
-  .quick-actions > button { gap: 5px; }
-  .quick-icon { width: 25px; height: 25px; flex: 0 0 auto; }
+  .quick-actions { gap: 8px; padding: 11px; }
+  .quick-actions > button { gap: 7px; padding: 9px; }
+  .quick-actions button strong { font-size: 10px; }
+  .quick-actions button small { font-size: 8px; }
+  .quick-icon { width: 31px; height: 31px; flex: 0 0 auto; }
   .period-tabs { gap: 4px; }
   .period-tabs button { flex: 1; padding: 0 8px; }
   .analytics-date-controls { gap: 5px; }

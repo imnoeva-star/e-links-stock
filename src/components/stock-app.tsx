@@ -515,6 +515,7 @@ export default function StockApp() {
   if (!introDone || booting) {
     return (
       <main className="boot-screen">
+        <div className="boot-screen-fallback" aria-hidden="true">E-Links</div>
         <e-links-intro ref={introRef} aria-label="Bienvenue dans E-Links" suppressHydrationWarning />
       </main>
     );
@@ -800,7 +801,24 @@ export default function StockApp() {
                   <label>Devise par défaut des nouveaux articles<select name="currency" defaultValue={settings.currency} required>{CURRENCIES.map((currency) => <option key={currency.value} value={currency.value}>{currency.label}</option>)}</select></label>
                   <p className="field-hint">Changer ce réglage ne modifie pas les devises des articles ou ventes déjà enregistrés.</p>
                   <label>Fuseau horaire<input name="timezone" defaultValue={settings.timezone} required /></label>
-                  <label>Heure d'envoi du rapport<input name="reportTime" type="time" defaultValue={settings.reportTime} required /></label>
+                  <div className="report-time-field" role="group" aria-label="Heure d'envoi du rapport">
+                    <span>Heure d'envoi du rapport</span>
+                    <div className="report-time-selects">
+                      <select name="reportHour" aria-label="Heure" defaultValue={settings.reportTime.slice(0, 2)} required>
+                        {Array.from({ length: 24 }, (_, hour) => {
+                          const value = String(hour).padStart(2, "0");
+                          return <option key={value} value={value}>{value}</option>;
+                        })}
+                      </select>
+                      <span className="report-time-separator" aria-hidden="true">:</span>
+                      <select name="reportMinute" aria-label="Minute" defaultValue={settings.reportTime.slice(3, 5)} required>
+                        {Array.from({ length: 60 }, (_, minute) => {
+                          const value = String(minute).padStart(2, "0");
+                          return <option key={value} value={value}>{value}</option>;
+                        })}
+                      </select>
+                    </div>
+                  </div>
                   <label className="toggle-row"><span><strong>Afficher et enregistrer les prix</strong><small>Désactivez si la boutique ne suit pas les montants.</small></span><input name="pricesEnabled" type="checkbox" defaultChecked={settings.pricesEnabled} /></label>
                   <label>Chat ID Telegram<input name="telegramChatId" defaultValue={settings.telegramChatId ?? ""} placeholder="Ex. -1001234567890" /></label>
                 </form>
@@ -890,10 +908,15 @@ export default function StockApp() {
 
 function readSettings(event: FormEvent<HTMLFormElement>) {
   const form = new FormData(event.currentTarget);
+  const reportHour = form.get("reportHour");
+  const reportMinute = form.get("reportMinute");
+  const reportTime = typeof reportHour === "string" && typeof reportMinute === "string"
+    ? `${reportHour}:${reportMinute}`
+    : "";
   return {
     currency: form.get("currency"),
     timezone: form.get("timezone"),
-    reportTime: form.get("reportTime"),
+    reportTime,
     pricesEnabled: form.get("pricesEnabled") === "on",
     telegramChatId: form.get("telegramChatId"),
   };

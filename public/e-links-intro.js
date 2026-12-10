@@ -8,6 +8,49 @@
       if (this.shadowRoot) return;
       this.attachShadow({ mode: 'open' });
       this.shadowRoot.innerHTML = `
+        <style>
+          :host {
+            position: fixed;
+            inset: 0;
+            z-index: 1000;
+            display: grid;
+            place-items: center;
+            overflow: hidden;
+            background:
+              radial-gradient(circle at 50% 42%, rgba(99, 102, 241, .14), transparent 34%),
+              linear-gradient(145deg, #f8fafc, #eef2ff 55%, #f5f3ff);
+            color: #172554;
+            font-family: system-ui, sans-serif;
+          }
+          .e-links-intro-scene {
+            display: grid;
+            justify-items: center;
+            transform: translateY(-2vh);
+          }
+          .e-links-intro-brand-stage,
+          .e-links-intro-brand-scene {
+            display: grid;
+            width: min(94vw, 28rem);
+            height: 17rem;
+            place-items: center;
+          }
+          .e-links-intro-brand-scene { position: relative; }
+          .e-links-intro-wordmark {
+            color: #8bb9fa;
+            font-size: clamp(2.7rem, 12vw, 4.25rem);
+            font-weight: 900;
+            letter-spacing: -.075em;
+          }
+          .e-links-intro-bubble {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: .9rem;
+            height: .9rem;
+            margin: -.45rem;
+            border-radius: 9999px;
+          }
+        </style>
         <link rel="stylesheet" href="/e-links-intro.css">
         <div class="e-links-intro-scene">
           <div class="e-links-intro-brand-stage">
