@@ -19,7 +19,7 @@ Les variables d’environnement sont lues côté serveur. Configurez dans Resend
 
 ## Console plateforme
 
-Créez et confirmez d’abord le compte opérateur, puis ajoutez son adresse e-mail à `PLATFORM_ADMIN_EMAILS` (adresses séparées par des virgules) dans l’environnement serveur. Après redémarrage, cet opérateur choisit **Super-admin** sur l’écran de connexion. Cette session est séparée des sessions boutique. La console ne révèle que les propriétaires, métadonnées des boutiques et abonnements ; les stocks et ventes restent isolés. Les abonnements sont gérés manuellement ; l’accès reste ouvert jusqu’à 7 jours après l’échéance, sauf suspension manuelle.
+Créez et confirmez d’abord le compte opérateur, puis ajoutez son adresse e-mail à `PLATFORM_ADMIN_EMAILS` (adresses séparées par des virgules) dans l’environnement serveur. L’opérateur ouvre ensuite `/platform-admin`, une page distincte de la connexion boutique. Il utilise l’adresse autorisée et le mot de passe habituel de son compte E-Links : aucun mot de passe super-admin séparé n’est configuré. Cette session est séparée des sessions boutique. La console ne révèle que les propriétaires, métadonnées des boutiques et abonnements ; les stocks et ventes restent isolés. Les abonnements sont gérés manuellement ; l’accès reste ouvert jusqu’à 7 jours après l’échéance, sauf suspension manuelle.
 
 Avant le déploiement de cette version, appliquez la migration `0005_cultured_infant_terrible` avec une connexion directe/non poolée. Elle crée les demandes de confirmation et l’historique d’abonnement, et donne un abonnement actif sans échéance aux boutiques déjà existantes. Ne déployez pas le nouveau code avant cette migration.
 

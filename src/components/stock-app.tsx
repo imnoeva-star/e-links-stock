@@ -1,10 +1,8 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import PlatformConsole from "@/components/platform-console";
 
 type Session = { userId: string; shopId: string; fullName: string; email: string; role: "admin" | "vendor" };
-type PlatformSession = { userId: string; fullName: string; email: string };
 type Category = { id: string; name: string; active: boolean };
 type Brand = { id: string; name: string; active: boolean };
 type DeviceModel = { id: string; brandId: string; brandName: string; name: string; active: boolean };
@@ -125,8 +123,7 @@ export default function StockApp() {
   const historyKeyRef = useRef<string | null>(null);
   const [introDone, setIntroDone] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
-  const [platformSession, setPlatformSession] = useState<PlatformSession | null>(null);
-  const [authMode, setAuthMode] = useState<"login" | "signup" | "verify" | "platform">("login");
+  const [authMode, setAuthMode] = useState<"login" | "signup" | "verify">("login");
   const [verificationEmail, setVerificationEmail] = useState("");
   const [loginShops, setLoginShops] = useState<ShopOption[]>([]);
   const [booting, setBooting] = useState(true);
@@ -222,15 +219,11 @@ export default function StockApp() {
     const intro = introRef.current;
     intro?.addEventListener("complete", completeIntro);
 
-    Promise.all([
-      api<{ session: Session | null; setupRequired: boolean }>("/api/session"),
-      api<{ platformSession: PlatformSession | null }>("/api/platform/session"),
-    ])
-      .then(([result, platformResult]) => {
+    api<{ session: Session | null; setupRequired: boolean }>("/api/session")
+      .then((result) => {
         if (!active) return;
         welcomeName = result.session?.fullName.trim().split(/\s+/)[0] ?? "";
         setSession(result.session);
-        setPlatformSession(platformResult.platformSession);
         if (result.setupRequired) setAuthMode("signup");
       })
       .catch((error: unknown) => {
@@ -407,20 +400,11 @@ export default function StockApp() {
         });
         const result = await api<{ session: Session | null; setupRequired: boolean }>("/api/session");
         setSession(result.session);
-        setPlatformSession(null);
         setNotice({ text: "Boutique confirmée. Bienvenue dans E-Links !", error: false });
         return;
       }
 
       const body = { email: form.get("email"), password: form.get("password") };
-      if (authMode === "platform") {
-        await api("/api/platform/login", "POST", body);
-        const result = await api<{ platformSession: PlatformSession | null }>("/api/platform/session");
-        setPlatformSession(result.platformSession);
-        setSession(null);
-        return;
-      }
-
       const loginResult = await api<{ chooseShop?: boolean; shops?: ShopOption[] }>("/api/login", "POST", {
         ...body,
         shopId: form.get("shopId") || undefined,
@@ -433,7 +417,6 @@ export default function StockApp() {
       setLoginShops([]);
       const result = await api<{ session: Session | null; setupRequired: boolean }>("/api/session");
       setSession(result.session);
-      setPlatformSession(null);
       setNotice({ text: "Bienvenue dans E-Links Gestion de stock.", error: false });
     } catch (error) {
       showError(error);
@@ -448,7 +431,6 @@ export default function StockApp() {
     try {
       await api("/api/logout", "POST", {});
       setSession(null);
-      setPlatformSession(null);
       setLoginShops([]);
       setCatalog({ categories: [], brands: [], models: [], stock: [] });
       setSales([]);
@@ -558,10 +540,6 @@ export default function StockApp() {
     );
   }
 
-  if (platformSession) {
-    return <PlatformConsole session={platformSession} onLogout={() => void logout()} />;
-  }
-
   if (!session) {
     return (
       <main className="auth-page">
@@ -573,14 +551,13 @@ export default function StockApp() {
           <div className="auth-proof"><span className="proof-dot" /> Vos données restent isolées par boutique</div>
         </section>
         <section className="auth-card">
-          <p className="eyebrow">{authMode === "platform" ? "CONSOLE E-LINKS" : authMode === "signup" || authMode === "verify" ? "CRÉATION DE BOUTIQUE" : "ESPACE DE TRAVAIL"}</p>
-          <h2>{authMode === "platform" ? "Administration plateforme" : authMode === "signup" ? "Créez votre boutique" : authMode === "verify" ? "Confirmez votre e-mail" : "Content de vous revoir"}</h2>
-          <p className="muted">{authMode === "platform" ? "Connexion réservée aux adresses configurées par E-Links." : authMode === "signup" ? "Créez votre espace propriétaire. L’accès d’essai dure 7 jours." : authMode === "verify" ? `Saisissez le code à six chiffres envoyé à ${verificationEmail}.` : "Connectez-vous pour gérer votre stock."}</p>
+          <p className="eyebrow">{authMode === "signup" || authMode === "verify" ? "CRÉATION DE BOUTIQUE" : "ESPACE DE TRAVAIL"}</p>
+          <h2>{authMode === "signup" ? "Créez votre boutique" : authMode === "verify" ? "Confirmez votre e-mail" : "Content de vous revoir"}</h2>
+          <p className="muted">{authMode === "signup" ? "Créez votre espace propriétaire. L’accès d’essai dure 7 jours." : authMode === "verify" ? `Saisissez le code à six chiffres envoyé à ${verificationEmail}.` : "Connectez-vous pour gérer votre stock."}</p>
           <div className="auth-mode-switch" role="group" aria-label="Type de connexion">
             {authMode !== "verify" && <>
               <button type="button" className={authMode === "login" ? "is-selected" : ""} onClick={() => setAuthMode("login")}>Connexion</button>
               <button type="button" className={authMode === "signup" ? "is-selected" : ""} onClick={() => setAuthMode("signup")}>Créer ma boutique</button>
-              <button type="button" className={authMode === "platform" ? "is-selected" : ""} onClick={() => setAuthMode("platform")}>Super-admin</button>
             </>}
           </div>
           <form onSubmit={submitAuthentication} className="form-stack">
@@ -588,8 +565,8 @@ export default function StockApp() {
               <label>Nom de la boutique<input name="shopName" required maxLength={120} placeholder="Ma boutique" /></label>
               <label>Votre nom<input name="fullName" required maxLength={120} placeholder="Nom complet" /></label>
             </>}
-            {(authMode === "login" || authMode === "signup" || authMode === "platform") && <label>Adresse e-mail<input name="email" type="email" required autoComplete="email" placeholder="vous@exemple.com" /></label>}
-            {(authMode === "login" || authMode === "signup" || authMode === "platform") && <div className="password-control">
+            {(authMode === "login" || authMode === "signup") && <label>Adresse e-mail<input name="email" type="email" required autoComplete="email" placeholder="vous@exemple.com" /></label>}
+            {(authMode === "login" || authMode === "signup") && <div className="password-control">
               <label htmlFor="account-password">Mot de passe</label>
               <div className="password-input-wrap">
                 <input id="account-password" name="password" type={passwordVisible ? "text" : "password"} required minLength={authMode === "signup" ? 10 : 1} autoComplete={authMode === "signup" ? "new-password" : "current-password"} placeholder={authMode === "signup" ? "10 caractères minimum" : "Votre mot de passe"} />
@@ -610,11 +587,11 @@ export default function StockApp() {
               </div>
             </>}
             {authMode === "verify" && <label>Code reçu par e-mail<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} required placeholder="000000" /></label>}
-            <button className="button button-primary button-wide" disabled={working}>{working ? "Veuillez patienter…" : authMode === "signup" ? "Continuer par e-mail" : authMode === "verify" ? "Confirmer et créer ma boutique" : authMode === "platform" ? "Ouvrir la console" : "Se connecter"}</button>
+            <button className="button button-primary button-wide" disabled={working}>{working ? "Veuillez patienter…" : authMode === "signup" ? "Continuer par e-mail" : authMode === "verify" ? "Confirmer et créer ma boutique" : "Se connecter"}</button>
           </form>
           {authMode === "verify" && <button className="text-button auth-back-button" onClick={() => setAuthMode("signup")}>Modifier l’inscription</button>}
           {notice && <p className={notice.error ? "notice notice-error" : "notice"}>{notice.text}</p>}
-          <p className="auth-footnote">{authMode === "platform" ? "Accès super-admin autorisé uniquement par PLATFORM_ADMIN_EMAILS." : "Données isolées par boutique · Confirmation par e-mail · Essai gratuit 7 jours"}</p>
+          <p className="auth-footnote">Données isolées par boutique · Confirmation par e-mail · Essai gratuit 7 jours</p>
         </section>
       </main>
     );

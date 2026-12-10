@@ -46,6 +46,104 @@ async function platformApi<T>(url: string, method = "GET", body?: unknown): Prom
   return data;
 }
 
+export function PlatformAdminPortal() {
+  const [session, setSession] = useState<PlatformSession | null>(null);
+  const [booting, setBooting] = useState(true);
+  const [working, setWorking] = useState(false);
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    platformApi<{ platformSession: PlatformSession | null }>("/api/platform/session")
+      .then(({ platformSession }) => {
+        if (active) setSession(platformSession);
+      })
+      .catch((error: unknown) => {
+        if (active) setNotice({ text: error instanceof Error ? error.message : "Le serveur ne répond pas.", error: true });
+      })
+      .finally(() => {
+        if (active) setBooting(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), notice.error ? 1200 : 3200);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  async function login(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setWorking(true);
+    setNotice(null);
+    try {
+      await platformApi("/api/platform/login", "POST", {
+        email: form.get("email"),
+        password: form.get("password"),
+      });
+      const { platformSession } = await platformApi<{ platformSession: PlatformSession | null }>("/api/platform/session");
+      if (!platformSession) throw new Error("La session plateforme n’a pas pu être ouverte.");
+      setSession(platformSession);
+    } catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : "Connexion impossible.", error: true });
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function logout() {
+    setWorking(true);
+    try {
+      await platformApi("/api/logout", "POST", {});
+      setSession(null);
+      setNotice({ text: "Vous êtes déconnecté de la console.", error: false });
+    } catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : "Déconnexion impossible.", error: true });
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  if (booting) {
+    return <main className="platform-page"><div className="platform-login-loading">Chargement de la console…</div></main>;
+  }
+  if (session) return <PlatformConsole session={session} onLogout={() => void logout()} />;
+
+  return (
+    <main className="platform-login-page">
+      <a className="platform-return-link" href="/">← Retour à E-Links Gestion de stock</a>
+      <section className="platform-login-card">
+        <div className="brand-mark">E</div>
+        <p className="eyebrow">ESPACE PRIVÉ · E-LINKS</p>
+        <h1>Console d’administration</h1>
+        <p className="platform-login-copy">Accès réservé à l’équipe qui gère les boutiques et les abonnements E-Links.</p>
+        <form onSubmit={login} className="form-stack">
+          <label>Adresse e-mail<input name="email" type="email" required autoComplete="username" placeholder="admin@exemple.com" /></label>
+          <div className="password-control">
+            <label htmlFor="platform-password">Mot de passe de votre compte E-Links</label>
+            <div className="password-input-wrap">
+              <input id="platform-password" name="password" type={passwordVisible ? "text" : "password"} required autoComplete="current-password" placeholder="Votre mot de passe habituel" />
+              <button
+                type="button"
+                className="password-toggle"
+                aria-label={passwordVisible ? "Masquer le mot de passe" : "Afficher le mot de passe"}
+                aria-pressed={passwordVisible}
+                onClick={() => setPasswordVisible((visible) => !visible)}
+              >{passwordVisible ? "Masquer" : "Afficher"}</button>
+            </div>
+          </div>
+          <button className="button button-primary button-wide" disabled={working}>{working ? "Connexion…" : "Accéder à la console"}</button>
+        </form>
+        {notice && <p role="status" className={notice.error ? "notice notice-error" : "notice"}>{notice.text}</p>}
+        <p className="platform-login-footnote">L’adresse doit aussi être autorisée dans la variable serveur <code>PLATFORM_ADMIN_EMAILS</code>. Aucun mot de passe super-admin séparé n’est configuré : utilisez le mot de passe du compte E-Links associé à cette adresse.</p>
+      </section>
+    </main>
+  );
+}
+
 function platformStatusLabel(status: string) {
   if (status === "trialing") return "Essai";
   if (status === "active") return "Actif";
