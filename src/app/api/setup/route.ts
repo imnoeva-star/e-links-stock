@@ -6,12 +6,12 @@ import { shops } from "@/lib/db/schema";
 
 export const runtime = "nodejs";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const [{ value }] = await db.select({ value: count() }).from(shops);
     return NextResponse.json({ setupRequired: value === 0 });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }
 

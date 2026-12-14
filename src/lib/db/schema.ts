@@ -300,3 +300,74 @@ export const dailyReports = pgTable("daily_reports", {
   scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [unique("daily_reports_shop_date_uq").on(table.shopId, table.reportDate)]);
+
+export const platformDailyReports = pgTable("platform_daily_reports", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  reportDate: varchar("report_date", { length: 10 }).notNull(),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+  deliveryStatus: varchar("delivery_status", { length: 16 })
+    .$type<"sent" | "failed" | "pending">().notNull(),
+  deliveryError: varchar("delivery_error", { length: 300 }),
+  attempts: integer("attempts").notNull().default(0),
+  nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  unique("platform_daily_reports_report_date_unique").on(table.reportDate),
+  check("platform_daily_reports_delivery_status_ck", sql`${table.deliveryStatus} in ('sent', 'failed', 'pending')`),
+  check("platform_daily_reports_attempts_ck", sql`${table.attempts} >= 0`),
+]);
+
+export const platformHealthState = pgTable("platform_health_state", {
+  id: varchar("id", { length: 32 }).primaryKey(),
+  lastCronAt: timestamp("last_cron_at", { withTimezone: true }),
+  lastSuccessfulAt: timestamp("last_successful_at", { withTimezone: true }),
+  lastFailureAt: timestamp("last_failure_at", { withTimezone: true }),
+  lastFailureCode: varchar("last_failure_code", { length: 80 }),
+  lastReportAt: timestamp("last_report_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const platformIncidents = pgTable("platform_incidents", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  fingerprint: varchar("fingerprint", { length: 64 }).notNull(),
+  severity: varchar("severity", { length: 16 }).$type<"warning" | "critical">().notNull(),
+  code: varchar("code", { length: 80 }).notNull(),
+  route: varchar("route", { length: 120 }).notNull(),
+  status: varchar("status", { length: 16 }).$type<"open" | "acknowledged" | "resolved">().notNull().default("open"),
+  occurrences: integer("occurrences").notNull().default(1),
+  firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  lastNotifiedAt: timestamp("last_notified_at", { withTimezone: true }),
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  unique("platform_incidents_fingerprint_unique").on(table.fingerprint),
+  index("platform_incidents_status_last_seen_idx").on(table.status, table.lastSeenAt),
+  check("platform_incidents_severity_ck", sql`${table.severity} in ('warning', 'critical')`),
+  check("platform_incidents_status_ck", sql`${table.status} in ('open', 'acknowledged', 'resolved')`),
+  check("platform_incidents_occurrences_ck", sql`${table.occurrences} > 0`),
+]);
+
+export const platformUsageDaily = pgTable("platform_usage_daily", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  shopId: uuid("shop_id").notNull().references(() => shops.id, { onDelete: "cascade" }),
+  activityDate: varchar("activity_date", { length: 10 }).notNull(),
+  logins: integer("logins").notNull().default(0),
+  sales: integer("sales").notNull().default(0),
+  restocks: integer("restocks").notNull().default(0),
+  catalogChanges: integer("catalog_changes").notNull().default(0),
+  adminActions: integer("admin_actions").notNull().default(0),
+  lastActivityAt: timestamp("last_activity_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  unique("platform_usage_daily_shop_date_uq").on(table.shopId, table.activityDate),
+  index("platform_usage_daily_date_idx").on(table.activityDate),
+  check("platform_usage_daily_counts_ck", sql`
+    ${table.logins} >= 0 and
+    ${table.sales} >= 0 and
+    ${table.restocks} >= 0 and
+    ${table.catalogChanges} >= 0 and
+    ${table.adminActions} >= 0
+  `),
+]);

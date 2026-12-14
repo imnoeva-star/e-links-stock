@@ -43,6 +43,15 @@ export const platformSignupResendSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
 });
 
+export const platformMonitoringActionSchema = z.object({
+  action: z.literal("send_report"),
+});
+
+export const platformIncidentUpdateSchema = z.object({
+  incidentId: uuid,
+  status: z.enum(["acknowledged", "resolved"]),
+});
+
 export const catalogCreateSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("category"), name }),
   z.object({ kind: z.literal("brand"), name }),

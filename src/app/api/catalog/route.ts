@@ -11,6 +11,7 @@ import {
   stockItems,
   stockMovements,
 } from "@/lib/db/schema";
+import { recordPlatformActivity } from "@/lib/platform-monitoring";
 import {
   catalogCreateSchema,
   catalogDeleteSchema,
@@ -23,7 +24,7 @@ function isUniqueViolation(error: unknown) {
   return typeof error === "object" && error !== null && "code" in error && error.code === "23505";
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const session = await getSession();
     if (!session) return NextResponse.json({ error: "Authentification requise." }, { status: 401 });
@@ -64,7 +65,7 @@ export async function GET() {
 
     return NextResponse.json({ categories: categoryRows, brands: brandRows, models: modelRows, stock: stockRows });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }
 
@@ -82,10 +83,12 @@ export async function POST(request: Request) {
 
     if (input.kind === "category") {
       const [created] = await db.insert(categories).values({ shopId, name: input.name }).returning();
+      await recordPlatformActivity(shopId, "catalogChanges");
       return NextResponse.json({ item: created }, { status: 201 });
     }
     if (input.kind === "brand") {
       const [created] = await db.insert(brands).values({ shopId, name: input.name }).returning();
+      await recordPlatformActivity(shopId, "catalogChanges");
       return NextResponse.json({ item: created }, { status: 201 });
     }
     if (input.kind === "model") {
@@ -95,6 +98,7 @@ export async function POST(request: Request) {
       const [created] = await db.insert(deviceModels).values({
         shopId, brandId: input.brandId, name: input.name,
       }).returning();
+      await recordPlatformActivity(shopId, "catalogChanges");
       return NextResponse.json({ item: created }, { status: 201 });
     }
 
@@ -132,10 +136,11 @@ export async function POST(request: Request) {
       }
       return [item];
     });
+    await recordPlatformActivity(shopId, "catalogChanges");
     return NextResponse.json({ item: created }, { status: 201 });
   } catch (error) {
     if (isUniqueViolation(error)) return NextResponse.json({ error: "Cet élément existe déjà dans la boutique." }, { status: 409 });
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }
 
@@ -211,10 +216,11 @@ export async function PATCH(request: Request) {
       updated = row;
     }
     if (!updated) return NextResponse.json({ error: "Élément introuvable dans cette boutique." }, { status: 404 });
+    await recordPlatformActivity(scope, "catalogChanges");
     return NextResponse.json({ item: updated });
   } catch (error) {
     if (isUniqueViolation(error)) return NextResponse.json({ error: "Un élément avec ce nom existe déjà." }, { status: 409 });
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }
 
@@ -263,6 +269,7 @@ export async function DELETE(request: Request) {
         return NextResponse.json({ error: "Cet élément est utilisé dans l’historique ou le stock. Désactivez-le pour préserver les données." }, { status: 409 });
       }
       if (deleted === "missing") return NextResponse.json({ error: "Élément introuvable dans cette boutique." }, { status: 404 });
+      await recordPlatformActivity(scope, "catalogChanges");
       return NextResponse.json({ ok: true, deleted: true });
     }
 
@@ -272,11 +279,12 @@ export async function DELETE(request: Request) {
     const [updated] = await db.update(table).set({ active: false })
       .where(and(eq(table.id, id), eq(table.shopId, scope))).returning({ id: table.id });
     if (!updated) return NextResponse.json({ error: "Élément introuvable dans cette boutique." }, { status: 404 });
+    await recordPlatformActivity(scope, "catalogChanges");
     return NextResponse.json({ ok: true });
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "23503") {
       return NextResponse.json({ error: "Cet élément est maintenant utilisé. Désactivez-le pour préserver l’historique." }, { status: 409 });
     }
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }

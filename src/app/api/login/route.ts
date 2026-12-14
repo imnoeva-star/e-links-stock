@@ -4,6 +4,7 @@ import { assertSameOrigin, handleApiError, readJson } from "@/lib/api";
 import { clearPlatformSession, createSession, verifyPassword } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { shopMemberships, shopSubscriptions, shops, users } from "@/lib/db/schema";
+import { recordPlatformActivity } from "@/lib/platform-monitoring";
 import { getSubscriptionAccess } from "@/lib/subscriptions";
 import { loginSchema } from "@/lib/validation";
 
@@ -67,10 +68,11 @@ export async function POST(request: Request) {
 
     await clearPlatformSession();
     await createSession(membership.userId, membership.shopId);
+    await recordPlatformActivity(membership.shopId, "logins");
     return NextResponse.json({
       session: { userId: membership.userId, shopId: membership.shopId, fullName: membership.fullName, role: membership.role },
     });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }

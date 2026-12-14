@@ -63,6 +63,6 @@ export async function POST(request: Request) {
       console.error("[telegram] test message failed", { error: error.message });
       return NextResponse.json({ error: error.message }, { status: error.statusCode });
     }
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }

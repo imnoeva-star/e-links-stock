@@ -17,6 +17,7 @@ import {
 } from "@/lib/db/schema";
 import { saleSchema } from "@/lib/validation";
 import { drainTelegramOutbox, formatSaleAlert } from "@/lib/telegram";
+import { recordPlatformActivity } from "@/lib/platform-monitoring";
 
 export const runtime = "nodejs";
 
@@ -75,7 +76,7 @@ export async function GET(request: Request) {
       .limit(250);
     return NextResponse.json({ sales: rows });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }
 
@@ -195,6 +196,7 @@ export async function POST(request: Request) {
       };
     });
 
+    await recordPlatformActivity(session.shopId, "sales");
     try {
       await drainTelegramOutbox(session.shopId, 5);
     } catch (error) {
@@ -208,6 +210,6 @@ export async function POST(request: Request) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
       return NextResponse.json({ error: "Cette vente a déjà été enregistrée." }, { status: 409 });
     }
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }

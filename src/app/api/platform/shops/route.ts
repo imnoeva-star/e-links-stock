@@ -9,7 +9,7 @@ import { platformSubscriptionUpdateSchema } from "@/lib/validation";
 
 export const runtime = "nodejs";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const session = await getPlatformSession();
     if (!session) return NextResponse.json({ error: "Accès super-admin requis." }, { status: 403 });
@@ -70,7 +70,7 @@ export async function GET() {
 
     return NextResponse.json({ shops: result });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }
 
@@ -109,6 +109,6 @@ export async function PATCH(request: Request) {
 
     return NextResponse.json({ ok: true });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }

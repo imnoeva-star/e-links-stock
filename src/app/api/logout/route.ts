@@ -10,6 +10,6 @@ export async function POST(request: Request) {
     await clearSession();
     return NextResponse.json({ ok: true });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }

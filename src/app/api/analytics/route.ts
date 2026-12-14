@@ -163,6 +163,6 @@ export async function GET(request: Request) {
       topItems,
     });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }

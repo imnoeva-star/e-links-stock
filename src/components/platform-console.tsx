@@ -32,6 +32,81 @@ type PendingSignup = {
   attempts: number;
   createdAt: string;
 };
+type PlatformShopActivity = {
+  id: string;
+  name: string;
+  active: boolean;
+  createdAt: string;
+  logins: number;
+  sales: number;
+  restocks: number;
+  catalogChanges: number;
+  adminActions: number;
+  totalActions: number;
+  lastActivityAt: string | null;
+  planName: string;
+  effectiveStatus: string;
+  accessAllowed: boolean;
+};
+type PlatformMonitoring = {
+  generatedAt: string;
+  periodDays: number;
+  metrics: {
+    totalShops: number;
+    accessibleShops: number;
+    activeShops: number;
+    inactiveShops: number;
+    openIncidents: number;
+    criticalIncidents: number;
+    logins: number;
+    sales: number;
+    restocks: number;
+    catalogChanges: number;
+    adminActions: number;
+    failedShopNotifications: number;
+    pendingShopNotifications: number;
+    trialing: number;
+    active: number;
+    pastDue: number;
+    blocked: number;
+  };
+  activity: Array<{ date: string; logins: number; sales: number; restocks: number }>;
+  topShops: PlatformShopActivity[];
+  inactiveShops: PlatformShopActivity[];
+  incidents: Array<{
+    id: string;
+    severity: "warning" | "critical";
+    code: string;
+    route: string;
+    status: "open" | "acknowledged";
+    occurrences: number;
+    firstSeenAt: string;
+    lastSeenAt: string;
+    lastNotifiedAt: string | null;
+  }>;
+  health: {
+    database: "ok";
+    lastCronAt: string | null;
+    lastSuccessfulAt: string | null;
+    lastFailureAt: string | null;
+    lastFailureCode: string | null;
+    schedulerHealthy: boolean;
+  };
+  telegram: {
+    botConfigured: boolean;
+    destinationConfigured: boolean;
+    reportTime: string;
+    timezone: string;
+    lastReport: null | {
+      reportDate: string;
+      deliveryStatus: "pending" | "failed" | "sent";
+      deliveryError: string | null;
+      attempts: number;
+      sentAt: string | null;
+      createdAt: string;
+    };
+  };
+};
 
 async function platformApi<T>(url: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(url, {
@@ -154,6 +229,70 @@ function platformStatusLabel(status: string) {
   return "Expiré";
 }
 
+function formatPlatformDate(value: string | null, withTime = true) {
+  if (!value) return "Jamais";
+  return new Intl.DateTimeFormat("fr-FR", withTime
+    ? { dateStyle: "medium", timeStyle: "short" }
+    : { dateStyle: "medium" }).format(new Date(value));
+}
+
+function PlatformActivityChart({
+  activity,
+}: {
+  activity: PlatformMonitoring["activity"];
+}) {
+  const width = 700;
+  const height = 180;
+  const chartTop = 12;
+  const chartBottom = 148;
+  const chartHeight = chartBottom - chartTop;
+  const maxActivity = Math.max(1, ...activity.map((day) => day.logins + day.sales + day.restocks));
+  const step = activity.length ? width / activity.length : width;
+  const barWidth = Math.max(2, Math.min(12, step * 0.68));
+  const labelIndexes = new Set([0, Math.floor((activity.length - 1) / 2), activity.length - 1]);
+
+  if (!activity.length) {
+    return <div className="platform-chart-empty">Aucune activité enregistrée pour cette période.</div>;
+  }
+
+  return (
+    <div className="platform-chart-scroll">
+      <svg className="platform-activity-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Graphique des connexions, ventes et réapprovisionnements quotidiens">
+        {[0, 0.5, 1].map((fraction) => {
+          const y = chartBottom - fraction * chartHeight;
+          return <line key={fraction} x1="0" x2={width} y1={y} y2={y} className="platform-chart-gridline" />;
+        })}
+        {activity.map((day, index) => {
+          const x = index * step + (step - barWidth) / 2;
+          const parts = [
+            { value: day.logins, className: "platform-chart-login" },
+            { value: day.sales, className: "platform-chart-sale" },
+            { value: day.restocks, className: "platform-chart-restock" },
+          ];
+          let cursor = chartBottom;
+          const bars = parts.map((part) => {
+            const barHeight = part.value ? Math.max(1, part.value / maxActivity * chartHeight) : 0;
+            cursor -= barHeight;
+            return barHeight ? <rect
+              key={part.className}
+              x={x}
+              y={cursor}
+              width={barWidth}
+              height={barHeight}
+              rx={Math.min(3, barWidth / 3)}
+              className={part.className}
+            ><title>{`${day.date} · ${part.value}`}</title></rect> : null;
+          });
+          return <g key={day.date}>
+            {bars}
+            {labelIndexes.has(index) && <text x={x + barWidth / 2} y="171" textAnchor="middle" className="platform-chart-label">{day.date.slice(5)}</text>}
+          </g>;
+        })}
+      </svg>
+    </div>
+  );
+}
+
 export default function PlatformConsole({
   session,
   onLogout,
@@ -163,25 +302,40 @@ export default function PlatformConsole({
 }) {
   const [shops, setShops] = useState<PlatformShop[]>([]);
   const [pendingSignups, setPendingSignups] = useState<PendingSignup[]>([]);
+  const [monitoring, setMonitoring] = useState<PlatformMonitoring | null>(null);
+  const [periodDays, setPeriodDays] = useState<7 | 30 | 90>(30);
   const [loading, setLoading] = useState(true);
   const [workingShop, setWorkingShop] = useState<string | null>(null);
   const [workingEmail, setWorkingEmail] = useState<string | null>(null);
+  const [workingIncident, setWorkingIncident] = useState<string | null>(null);
+  const [sendingReport, setSendingReport] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
+
+  const loadMonitoring = useCallback(async () => {
+    try {
+      const result = await platformApi<PlatformMonitoring>(`/api/platform/monitoring?period=${periodDays}`);
+      setMonitoring(result);
+    } catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : "Impossible de charger la surveillance.", error: true });
+    }
+  }, [periodDays]);
 
   const reload = useCallback(async () => {
     try {
-      const [shopResult, signupResult] = await Promise.all([
+      const [shopResult, signupResult, monitoringResult] = await Promise.all([
         platformApi<{ shops: PlatformShop[] }>("/api/platform/shops"),
         platformApi<{ signups: PendingSignup[] }>("/api/platform/signups"),
+        platformApi<PlatformMonitoring>(`/api/platform/monitoring?period=${periodDays}`),
       ]);
       setShops(shopResult.shops);
       setPendingSignups(signupResult.signups);
+      setMonitoring(monitoringResult);
     } catch (error) {
-      setNotice({ text: error instanceof Error ? error.message : "Impossible de charger les boutiques.", error: true });
+      setNotice({ text: error instanceof Error ? error.message : "Impossible de charger le dashboard.", error: true });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [periodDays]);
 
   useEffect(() => {
     void reload();
@@ -192,6 +346,54 @@ export default function PlatformConsole({
     const timer = window.setTimeout(() => setNotice(null), notice.error ? 1200 : 3200);
     return () => window.clearTimeout(timer);
   }, [notice]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => void loadMonitoring(), 60_000);
+    return () => window.clearInterval(timer);
+  }, [loadMonitoring]);
+
+  async function sendPlatformReport() {
+    setSendingReport(true);
+    setNotice(null);
+    try {
+      const result = await platformApi<{
+        report: { status: string; error?: string; reportDate?: string };
+      }>("/api/platform/monitoring", "POST", { action: "send_report" });
+      const report = result.report;
+      setNotice(report.status === "sent"
+        ? { text: `Bilan plateforme envoyé sur Telegram (${report.reportDate}).`, error: false }
+        : { text: `Bilan créé, mais l’envoi Telegram est ${report.status}.${report.error ? ` ${report.error}` : ""}`, error: true });
+      await reload();
+    } catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : "Impossible d’envoyer le bilan plateforme.", error: true });
+    } finally {
+      setSendingReport(false);
+    }
+  }
+
+  async function updateIncident(incidentId: string, status: "acknowledged" | "resolved") {
+    setWorkingIncident(incidentId);
+    setNotice(null);
+    try {
+      const result = await platformApi<{
+        incident: { status: string };
+        telegramNotified: boolean;
+        telegramError: string | null;
+      }>("/api/platform/monitoring", "PATCH", { incidentId, status });
+      const label = status === "resolved" ? "Incident marqué comme résolu" : "Incident acquitté";
+      const telegramMessage = result.telegramNotified
+        ? " Une confirmation a été envoyée sur Telegram."
+        : result.telegramError
+          ? ` L’action est enregistrée, mais Telegram n’a pas confirmé : ${result.telegramError}`
+          : "";
+      setNotice({ text: `${label}.${telegramMessage}`, error: Boolean(result.telegramError) });
+      await reload();
+    } catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : "Impossible de mettre à jour l’incident.", error: true });
+    } finally {
+      setWorkingIncident(null);
+    }
+  }
 
   async function updateSubscription(shop: PlatformShop, event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -246,9 +448,117 @@ export default function PlatformConsole({
 
       <div className="platform-content">
         <div className="platform-intro">
-          <div><p className="eyebrow">GESTION DES TENANTS</p><h2>Boutiques & abonnements</h2><p>Gérez l’accès et les échéances. Les données de stock des boutiques ne sont pas exposées ici.</p></div>
-          <button className="button button-secondary" onClick={() => { setLoading(true); void reload(); }}>Actualiser</button>
+          <div><p className="eyebrow">OBSERVABILITÉ · E-LINKS</p><h2>Surveillance de la plateforme</h2><p>Activité, santé du service, incidents et suivi des boutiques depuis un seul endroit.</p></div>
+          <div className="platform-intro-actions">
+            <button className="button button-secondary" onClick={() => { setLoading(true); void reload(); }}>Actualiser</button>
+            <button
+              className="button button-primary"
+              disabled={sendingReport || !monitoring?.telegram.botConfigured || !monitoring.telegram.destinationConfigured}
+              onClick={() => void sendPlatformReport()}
+            >{sendingReport ? "Envoi…" : "Envoyer le bilan Telegram"}</button>
+          </div>
         </div>
+
+        {monitoring && <>
+          <section className="platform-telegram-banner">
+            <div className="platform-telegram-icon">↗</div>
+            <div className="platform-telegram-copy">
+              <strong>Rapports & alertes super-admin</strong>
+              <span>
+                Bot {monitoring.telegram.botConfigured ? "configuré" : "manquant"} ·
+                {" "}destination {monitoring.telegram.destinationConfigured ? "configurée" : "manquante"} ·
+                {" "}automatique à {monitoring.telegram.reportTime} ({monitoring.telegram.timezone})
+              </span>
+              {monitoring.telegram.lastReport && <small>
+                Dernier bilan du {formatPlatformDate(monitoring.telegram.lastReport.sentAt ?? monitoring.telegram.lastReport.createdAt)}
+                {" "}— {monitoring.telegram.lastReport.deliveryStatus === "sent" ? "envoyé" : monitoring.telegram.lastReport.deliveryStatus === "pending" ? "en attente / nouvelle tentative" : "échec"}
+                {monitoring.telegram.lastReport.deliveryError ? ` · ${monitoring.telegram.lastReport.deliveryError}` : ""}
+              </small>}
+              {(!monitoring.telegram.botConfigured || !monitoring.telegram.destinationConfigured) && <small>
+                Configurez TELEGRAM_BOT_TOKEN et PLATFORM_TELEGRAM_CHAT_ID dans les variables d’environnement Render.
+              </small>}
+            </div>
+            <span className={`platform-health-badge ${monitoring.telegram.botConfigured && monitoring.telegram.destinationConfigured ? "is-healthy" : "is-warning"}`}>
+              {monitoring.telegram.botConfigured && monitoring.telegram.destinationConfigured ? "PRÊT" : "À CONFIGURER"}
+            </span>
+          </section>
+
+          <section className="platform-metrics platform-observability-metrics" aria-label="Activité et santé plateforme">
+            <div><span>Boutiques actives · 7 j</span><strong>{monitoring.metrics.activeShops}</strong><small>sur {monitoring.metrics.totalShops} au total</small></div>
+            <div><span>Ventes · période</span><strong>{monitoring.metrics.sales.toLocaleString("fr-FR")}</strong><small>{periodDays} derniers jours</small></div>
+            <div><span>Connexions · période</span><strong>{monitoring.metrics.logins.toLocaleString("fr-FR")}</strong><small>{periodDays} derniers jours</small></div>
+            <div><span>Incidents ouverts</span><strong className={monitoring.metrics.criticalIncidents ? "platform-number-critical" : ""}>{monitoring.metrics.openIncidents}</strong><small>{monitoring.metrics.criticalIncidents} critique(s)</small></div>
+            <div><span>Notifications boutique en échec</span><strong className={monitoring.metrics.failedShopNotifications ? "platform-number-critical" : ""}>{monitoring.metrics.failedShopNotifications}</strong><small>{monitoring.metrics.pendingShopNotifications} en attente</small></div>
+          </section>
+
+          <section className="platform-health-strip" aria-label="État des services">
+            <div><span className="platform-health-dot is-healthy" /><span><b>Base de données</b><small>Connexion opérationnelle</small></span><strong>OK</strong></div>
+            <div><span className={`platform-health-dot ${monitoring.health.schedulerHealthy ? "is-healthy" : "is-warning"}`} /><span><b>Ordonnanceur</b><small>Dernier passage : {formatPlatformDate(monitoring.health.lastCronAt)}</small></span><strong>{monitoring.health.schedulerHealthy ? "ACTIF" : "À VÉRIFIER"}</strong></div>
+            <div><span className={`platform-health-dot ${monitoring.telegram.lastReport?.deliveryStatus === "failed" ? "is-warning" : "is-healthy"}`} /><span><b>Bilan Telegram</b><small>Dernier bilan : {monitoring.telegram.lastReport?.reportDate ?? "aucun"}</small></span><strong>{monitoring.telegram.lastReport?.deliveryStatus === "sent" ? "ENVOYÉ" : monitoring.telegram.lastReport?.deliveryStatus === "pending" ? "EN ATTENTE" : monitoring.telegram.lastReport?.deliveryStatus === "failed" ? "ÉCHEC" : "PLANIFIÉ"}</strong></div>
+          </section>
+
+          <section className="panel platform-analytics-panel">
+            <div className="platform-panel-heading">
+              <div><p className="eyebrow">USAGE PRODUIT</p><h3>Activité des boutiques</h3><p>Connexions, ventes et réapprovisionnements enregistrés par jour.</p></div>
+              <div className="platform-period-switch" role="group" aria-label="Période d’activité">
+                {([7, 30, 90] as const).map((days) => <button key={days} className={periodDays === days ? "is-selected" : ""} onClick={() => setPeriodDays(days)}>{days} j</button>)}
+              </div>
+            </div>
+            <PlatformActivityChart activity={monitoring.activity} />
+            <div className="platform-chart-legend"><span><i className="is-login" />Connexions</span><span><i className="is-sale" />Ventes</span><span><i className="is-restock" />Réapprovisionnements</span></div>
+          </section>
+
+          <div className="platform-monitoring-grid">
+            <section className="panel platform-ranking-panel">
+              <div className="platform-panel-heading"><div><p className="eyebrow">ENGAGEMENT</p><h3>Boutiques les plus actives</h3><p>Actions mesurées sur {periodDays} jours.</p></div></div>
+              {monitoring.topShops.filter((shop) => shop.totalActions > 0).length === 0
+                ? <p className="platform-monitoring-empty">Les statistiques apparaîtront au fur et à mesure des connexions et opérations.</p>
+                : <div className="platform-ranking-list">
+                  {monitoring.topShops.filter((shop) => shop.totalActions > 0).slice(0, 7).map((shop, index) => {
+                    const maxActions = Math.max(1, monitoring.topShops[0]?.totalActions ?? 1);
+                    return <div className="platform-ranking-row" key={shop.id}>
+                      <span className="platform-rank">{index + 1}</span>
+                      <div className="platform-ranking-main">
+                        <div><strong>{shop.name}</strong><span>{shop.sales} ventes · {shop.logins} connexions</span></div>
+                        <div className="platform-ranking-track"><i style={{ width: `${Math.max(4, shop.totalActions / maxActions * 100)}%` }} /></div>
+                      </div>
+                      <b>{shop.totalActions}</b>
+                    </div>;
+                  })}
+                </div>}
+            </section>
+
+            <section className="panel platform-health-detail">
+              <div className="platform-panel-heading"><div><p className="eyebrow">FIABILITÉ</p><h3>Santé du système</h3><p>Dernières exécutions et notifications qui demandent un suivi.</p></div></div>
+              <div className="platform-health-detail-row"><span>Dernier cron réussi</span><strong>{formatPlatformDate(monitoring.health.lastSuccessfulAt)}</strong></div>
+              <div className="platform-health-detail-row"><span>Dernière erreur cron</span><strong>{monitoring.health.lastFailureAt ? `${formatPlatformDate(monitoring.health.lastFailureAt)} · ${monitoring.health.lastFailureCode ?? "erreur"}` : "Aucune erreur enregistrée"}</strong></div>
+              <div className="platform-health-detail-row"><span>Notifications boutiques échouées</span><strong className={monitoring.metrics.failedShopNotifications ? "platform-text-warning" : ""}>{monitoring.metrics.failedShopNotifications}</strong></div>
+              <div className="platform-health-detail-row"><span>Abonnements à renouveler</span><strong>{monitoring.metrics.pastDue}</strong></div>
+            </section>
+          </div>
+
+          <section className="panel platform-incidents-panel">
+            <div className="platform-panel-heading"><div><p className="eyebrow">CENTRE D’ACTIONS</p><h3>Incidents techniques</h3><p>Les erreurs serveur sont regroupées par route et code, sans données personnelles ni secrets.</p></div><span className="platform-incident-count">{monitoring.incidents.length} ouvert(s)</span></div>
+            {monitoring.incidents.length === 0
+              ? <p className="platform-monitoring-empty">Aucun incident ouvert. Les erreurs 5xx seront consignées ici et les incidents critiques signalés sur Telegram.</p>
+              : <div className="platform-incident-list">
+                {monitoring.incidents.map((incident) => <article className="platform-incident-row" key={incident.id}>
+                  <span className={`platform-incident-severity ${incident.severity}`}>{incident.severity === "critical" ? "CRITIQUE" : "À SURVEILLER"}</span>
+                  <div className="platform-incident-info"><strong>{incident.code}</strong><code>{incident.route}</code><small>{incident.occurrences} occurrence(s) · dernière {formatPlatformDate(incident.lastSeenAt)}</small></div>
+                  <span className={`platform-incident-status ${incident.status}`}>{incident.status === "open" ? "Nouveau" : "Acquitté"}</span>
+                  <div className="platform-incident-actions">
+                    {incident.status === "open" && <button className="button button-secondary" disabled={workingIncident === incident.id} onClick={() => void updateIncident(incident.id, "acknowledged")}>Acquitter</button>}
+                    <button className="button button-secondary" disabled={workingIncident === incident.id} onClick={() => void updateIncident(incident.id, "resolved")}>Résolu</button>
+                  </div>
+                </article>)}
+              </div>}
+          </section>
+
+          {monitoring.inactiveShops.length > 0 && <section className="panel platform-inactive-panel">
+            <div className="platform-panel-heading"><div><p className="eyebrow">SUIVI CLIENT</p><h3>Boutiques sans activité récente</h3><p>Absence de connexion ou d’opération mesurée depuis au moins 7 jours.</p></div></div>
+            <div className="platform-inactive-list">{monitoring.inactiveShops.slice(0, 5).map((shop) => <div key={shop.id}><span><strong>{shop.name}</strong><small>{shop.planName} · {shop.accessAllowed ? "accès actif" : "accès bloqué"}</small></span><span>{formatPlatformDate(shop.lastActivityAt)}</span></div>)}</div>
+          </section>}
+        </>}
 
         <section className="platform-metrics" aria-label="Résumé des abonnements">
           <div><span>Boutiques</span><strong>{shops.length}</strong></div>
@@ -279,6 +589,7 @@ export default function PlatformConsole({
           {shops.map((shop) => {
             const subscription = shop.subscription;
             const status = subscription?.status ?? "trialing";
+            const activity = monitoring?.topShops.find((item) => item.id === shop.id);
             return (
               <article className="panel platform-shop-card" key={`${shop.id}-${shop.subscription?.id ?? "none"}`}>
                 <div className="platform-shop-top">
@@ -288,6 +599,8 @@ export default function PlatformConsole({
                 <div className="platform-shop-meta">
                   <span>Créée le {new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium" }).format(new Date(shop.createdAt))}</span>
                   <span>{shop.currency} · {shop.timezone}</span>
+                  <span>Activité {activity?.totalActions ?? 0} action(s) · {activity?.sales ?? 0} vente(s)</span>
+                  <span>Dernière activité {formatPlatformDate(activity?.lastActivityAt ?? null)}</span>
                   {subscription?.expiresAt && <span>Échéance {new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium" }).format(new Date(subscription.expiresAt))}</span>}
                 </div>
                 <form className="platform-subscription-form" onSubmit={(event) => void updateSubscription(shop, event)}>

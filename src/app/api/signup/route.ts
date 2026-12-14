@@ -83,6 +83,6 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ verificationRequired: true }, { status: 202 });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }

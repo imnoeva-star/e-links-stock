@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { recordPlatformIncident } from "@/lib/platform-monitoring";
 
 export function apiError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
@@ -43,17 +44,31 @@ export function getPublicOrigin(request: Request) {
   return new URL(`${protocol}://${forwardedHost}`).origin;
 }
 
-export function handleApiError(error: unknown) {
+export async function handleApiError(error: unknown, request?: Request) {
+  let responseStatus = 500;
+  let incidentCode = "API_INTERNAL_ERROR";
+  let isExpectedClientError = false;
   if (error instanceof Error) {
     if (error.message.includes("DATABASE_URL") || error.message.includes("SESSION_SECRET")) {
       console.error(error.message);
-      return apiError("Le serveur n'est pas encore configuré. Vérifiez ses variables d'environnement.", 503);
+      responseStatus = 503;
+      incidentCode = "SERVER_CONFIGURATION_MISSING";
+      await recordPlatformIncident(request ? new URL(request.url).pathname : "/api", incidentCode, "critical");
+      return apiError("Le serveur n'est pas encore configuré. Vérifiez ses variables d'environnement.", responseStatus);
     }
     if (error.message.includes("Origine de requête invalide")) return apiError(error.message, 403);
     if (error.message.includes("JSON valide")) return apiError(error.message, 400);
+    isExpectedClientError = error.message.includes("Stock insuffisant") ||
+      error.message.includes("Article introuvable");
+    if (typeof error === "object" && "code" in error && typeof error.code === "string" && /^\d{5}$/.test(error.code)) {
+      incidentCode = "DATABASE_ERROR";
+    }
     console.error(error);
   } else {
     console.error("Unexpected API error", error);
   }
-  return apiError("Une erreur interne est survenue.", 500);
+  if (!isExpectedClientError) {
+    await recordPlatformIncident(request ? new URL(request.url).pathname : "/api", incidentCode, "critical");
+  }
+  return apiError("Une erreur interne est survenue.", responseStatus);
 }

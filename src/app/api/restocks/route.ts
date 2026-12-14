@@ -4,6 +4,7 @@ import { assertSameOrigin, handleApiError, readJson } from "@/lib/api";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { stockItems, stockMovements } from "@/lib/db/schema";
+import { recordPlatformActivity } from "@/lib/platform-monitoring";
 import { restockSchema } from "@/lib/validation";
 
 export const runtime = "nodejs";
@@ -43,8 +44,9 @@ export async function POST(request: Request) {
     });
 
     if (!item) return NextResponse.json({ error: "Article introuvable ou inactif dans cette boutique." }, { status: 404 });
+    await recordPlatformActivity(session.shopId, "restocks");
     return NextResponse.json({ stockItemId: item.id, quantity: item.quantity });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }

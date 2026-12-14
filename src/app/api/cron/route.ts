@@ -5,6 +5,7 @@ import { getPublicOrigin, handleApiError } from "@/lib/api";
 import { db } from "@/lib/db";
 import { dailyReports, shopSettings, shops } from "@/lib/db/schema";
 import { drainTelegramOutbox } from "@/lib/telegram";
+import { processPlatformDailyReport, updatePlatformCronHealth } from "@/lib/platform-monitoring";
 
 export const runtime = "nodejs";
 
@@ -109,10 +110,22 @@ export async function POST(request: Request) {
       }
     }
 
+    let platformReport: Awaited<ReturnType<typeof processPlatformDailyReport>> | null = null;
+    try {
+      platformReport = await processPlatformDailyReport(now);
+    } catch (error) {
+      reportsFailed += 1;
+      console.error("[cron] platform report processing failed", {
+        error: error instanceof Error ? error.message : "Erreur inconnue.",
+      });
+    }
+
+    await updatePlatformCronHealth(now, reportsFailed === 0, reportsFailed ? "REPORT_PROCESSING_FAILED" : undefined);
     console.info("[cron] processing complete", {
       reportsQueued,
       reportsFailed,
       shopsChecked: shopsToCheck.length,
+      platformReportStatus: platformReport?.status ?? "failed",
       checkedAt: now.toISOString(),
     });
     return NextResponse.json({
@@ -120,9 +133,10 @@ export async function POST(request: Request) {
       reportsQueued,
       reportsFailed,
       shopsChecked: shopsToCheck.length,
+      platformReport,
       checkedAt: now.toISOString(),
     }, { status: reportsFailed === 0 ? 200 : 503 });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }

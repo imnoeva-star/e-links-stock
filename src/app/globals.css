@@ -526,6 +526,87 @@ input, select { color: var(--ink); }
 .platform-signup-row strong, .platform-signup-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .platform-signup-row strong { color: #43516a; font-size: 10px; }
 .platform-signup-row small, .platform-signup-meta { margin-top: 4px; color: #929eaf; font-size: 9px; }
+.platform-intro-actions { display: flex; flex-wrap: wrap; gap: 9px; }
+.platform-telegram-banner { display: flex; align-items: center; gap: 13px; margin-bottom: 14px; padding: 16px 18px; border: 1px solid #e6ebf4; border-radius: 14px; background: linear-gradient(110deg, #fff 0%, #f8faff 100%); }
+.platform-telegram-icon { width: 39px; height: 39px; display: grid; flex: 0 0 auto; place-items: center; border-radius: 12px; color: #fff; background: #4a75d9; font-size: 20px; font-weight: 800; }
+.platform-telegram-copy { min-width: 0; display: grid; gap: 4px; flex: 1; }
+.platform-telegram-copy strong { color: #34425a; font-size: 12px; }
+.platform-telegram-copy span, .platform-telegram-copy small { color: #8390a3; font-size: 9px; line-height: 1.6; overflow-wrap: anywhere; }
+.platform-health-badge { flex: 0 0 auto; padding: 6px 9px; border-radius: 20px; font-size: 8px; font-weight: 800; letter-spacing: .04em; }
+.platform-health-badge.is-healthy { color: #23845d; background: #e7f7ef; }
+.platform-health-badge.is-warning { color: #a76e17; background: #fff3dc; }
+.platform-observability-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); margin-bottom: 12px; }
+.platform-observability-metrics > div { gap: 6px; }
+.platform-observability-metrics small { color: #9aa5b5; font-size: 9px; }
+.platform-number-critical, .platform-text-warning { color: #c94f59 !important; }
+.platform-health-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-bottom: 14px; }
+.platform-health-strip > div { min-width: 0; display: flex; align-items: center; gap: 9px; padding: 12px 14px; border: 1px solid #e9edf4; border-radius: 12px; background: #fff; }
+.platform-health-strip > div > span:nth-child(2) { min-width: 0; flex: 1; }
+.platform-health-strip b, .platform-health-strip small { display: block; }
+.platform-health-strip b { color: #48566c; font-size: 10px; }
+.platform-health-strip small { margin-top: 4px; overflow: hidden; color: #8d99aa; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.platform-health-strip strong { color: #78859a; font-size: 8px; white-space: nowrap; }
+.platform-health-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; }
+.platform-health-dot.is-healthy { background: #35ad7b; box-shadow: 0 0 0 4px #e8f7ef; }
+.platform-health-dot.is-warning { background: #e5a331; box-shadow: 0 0 0 4px #fff3dc; }
+.platform-analytics-panel, .platform-ranking-panel, .platform-health-detail, .platform-incidents-panel, .platform-inactive-panel { padding: 19px; }
+.platform-analytics-panel { margin-bottom: 14px; }
+.platform-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 13px; }
+.platform-panel-heading .eyebrow { margin: 0 0 4px; color: #7989a2; font-size: 8px; }
+.platform-panel-heading h3 { margin: 0 0 4px; color: #344159; font: 750 14px Manrope, sans-serif; }
+.platform-panel-heading p:not(.eyebrow) { margin: 0; color: #929eaf; font-size: 9px; line-height: 1.5; }
+.platform-period-switch { display: flex; gap: 3px; padding: 3px; border: 1px solid #edf0f5; border-radius: 9px; background: #f7f8fb; }
+.platform-period-switch button { min-width: 40px; height: 27px; padding: 0 8px; border: 0; border-radius: 6px; color: #78859a; background: transparent; font-size: 9px; font-weight: 700; }
+.platform-period-switch button.is-selected { color: #4567e4; background: #fff; box-shadow: 0 1px 5px rgba(35,52,86,.1); }
+.platform-chart-scroll { width: 100%; overflow-x: auto; }
+.platform-activity-chart { display: block; width: 100%; min-width: 360px; height: 178px; overflow: visible; }
+.platform-chart-gridline { stroke: #eef1f6; stroke-width: 1; }
+.platform-chart-login { fill: #7793f5; }
+.platform-chart-sale { fill: #45b58b; }
+.platform-chart-restock { fill: #efb95b; }
+.platform-chart-label { fill: #8c98aa; font: 9px Manrope, sans-serif; }
+.platform-chart-legend { display: flex; flex-wrap: wrap; gap: 9px 17px; margin-top: 2px; color: #8290a4; font-size: 8px; }
+.platform-chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.platform-chart-legend i { width: 8px; height: 8px; border-radius: 3px; }
+.platform-chart-legend .is-login { background: #7793f5; }
+.platform-chart-legend .is-sale { background: #45b58b; }
+.platform-chart-legend .is-restock { background: #efb95b; }
+.platform-chart-empty, .platform-monitoring-empty { padding: 26px 10px; color: #929eaf; font-size: 10px; text-align: center; line-height: 1.6; }
+.platform-monitoring-grid { display: grid; grid-template-columns: 1.1fr .9fr; gap: 14px; margin-bottom: 14px; }
+.platform-ranking-list { display: grid; gap: 13px; }
+.platform-ranking-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) 28px; align-items: center; gap: 9px; }
+.platform-rank { width: 21px; height: 21px; display: grid; place-items: center; border-radius: 7px; color: #5b70cb; background: #eef1ff; font-size: 9px; font-weight: 800; }
+.platform-ranking-main { min-width: 0; }
+.platform-ranking-main > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.platform-ranking-main strong { overflow: hidden; color: #4a5870; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.platform-ranking-main span { flex: 0 0 auto; color: #929eaf; font-size: 8px; }
+.platform-ranking-row > b { color: #46546b; font-size: 10px; text-align: right; }
+.platform-ranking-track { height: 5px; overflow: hidden; border-radius: 6px; background: #f0f2f7; }
+.platform-ranking-track i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #8099f5, #55b895); }
+.platform-health-detail-row { display: flex; justify-content: space-between; gap: 10px; padding: 11px 0; border-top: 1px solid #f0f2f6; color: #8995a8; font-size: 9px; }
+.platform-health-detail-row strong { max-width: 58%; color: #536178; font-size: 9px; text-align: right; overflow-wrap: anywhere; }
+.platform-incidents-panel { margin-bottom: 14px; }
+.platform-incident-count { flex: 0 0 auto; padding: 6px 9px; border-radius: 20px; color: #a4555e; background: #fff0f1; font-size: 8px; font-weight: 750; }
+.platform-incident-list { display: grid; }
+.platform-incident-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid #f0f2f6; }
+.platform-incident-severity, .platform-incident-status { padding: 5px 7px; border-radius: 20px; font-size: 7px; font-weight: 800; white-space: nowrap; }
+.platform-incident-severity.critical { color: #b94a55; background: #fff0f1; }
+.platform-incident-severity.warning { color: #a46f1b; background: #fff5e3; }
+.platform-incident-status.open { color: #b94a55; background: #fff0f1; }
+.platform-incident-status.acknowledged { color: #5670cc; background: #eff2ff; }
+.platform-incident-info { min-width: 0; display: grid; gap: 4px; }
+.platform-incident-info strong { color: #49576d; font-size: 9px; }
+.platform-incident-info code { color: #7d8ba0; font-size: 8px; overflow-wrap: anywhere; }
+.platform-incident-info small { color: #9aa5b5; font-size: 8px; }
+.platform-incident-actions { display: flex; gap: 6px; }
+.platform-incident-actions .button { min-height: 29px; padding: 0 9px; font-size: 8px; }
+.platform-inactive-panel { margin-bottom: 14px; }
+.platform-inactive-list { display: grid; }
+.platform-inactive-list > div { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid #f0f2f6; color: #8995a8; font-size: 8px; }
+.platform-inactive-list strong, .platform-inactive-list small { display: block; }
+.platform-inactive-list strong { color: #4a5870; font-size: 9px; }
+.platform-inactive-list small { margin-top: 4px; color: #929eaf; }
+.platform-inactive-list > div > span:last-child { white-space: nowrap; }
 .platform-login-page { min-height: 100vh; display: grid; place-items: center; padding: 64px 20px 30px; background: radial-gradient(ellipse at 2% 2%, rgba(108,136,255,.09), transparent 36%), var(--canvas); }
 .platform-return-link { position: absolute; top: 28px; left: clamp(20px, 5vw, 72px); color: #68778e; font-size: 12px; text-decoration: none; }
 .platform-return-link:hover { color: #4567e4; }
@@ -549,6 +630,17 @@ input, select { color: var(--ink); }
   .platform-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .platform-metrics > div { padding: 12px; }
   .platform-metrics strong { font-size: 19px; }
+  .platform-intro-actions { width: 100%; }
+  .platform-intro-actions .button { flex: 1; }
+  .platform-telegram-banner { align-items: flex-start; flex-wrap: wrap; padding: 13px; }
+  .platform-health-badge { margin-left: 52px; }
+  .platform-observability-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .platform-health-strip { grid-template-columns: 1fr; }
+  .platform-monitoring-grid { grid-template-columns: 1fr; }
+  .platform-analytics-panel, .platform-ranking-panel, .platform-health-detail, .platform-incidents-panel, .platform-inactive-panel { padding: 14px; }
+  .platform-incident-row { grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+  .platform-incident-status { justify-self: start; }
+  .platform-incident-actions { justify-self: end; }
   .platform-shop-card { padding: 15px; }
   .platform-subscription-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .platform-note-field { grid-column: 1 / -1; }
@@ -556,6 +648,15 @@ input, select { color: var(--ink); }
   .platform-signup-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
   .platform-signup-meta { grid-column: 1; }
   .platform-signup-row .button { grid-column: 2; grid-row: 1 / span 2; }
+}
+@media (max-width: 520px) {
+  .platform-incident-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .platform-incident-severity { justify-self: start; }
+  .platform-incident-info { grid-column: 1 / -1; grid-row: 2; }
+  .platform-incident-status { grid-column: 1; grid-row: 3; }
+  .platform-incident-actions { grid-column: 2; grid-row: 3; }
+  .platform-panel-heading { align-items: flex-start; }
+  .platform-period-switch { flex: 0 0 auto; }
 }
 @media (max-width: 420px) {
   .form-row { grid-template-columns: 1fr; }

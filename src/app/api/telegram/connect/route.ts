@@ -35,6 +35,6 @@ export async function POST(request: Request) {
       console.error("[telegram] webhook registration failed", { error: error.message });
       return NextResponse.json({ error: error.message }, { status: error.statusCode });
     }
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }

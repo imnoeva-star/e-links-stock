@@ -4,12 +4,13 @@ import { assertSameOrigin, handleApiError, readJson } from "@/lib/api";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { notificationOutbox, shopSettings, shops } from "@/lib/db/schema";
+import { recordPlatformActivity } from "@/lib/platform-monitoring";
 import { drainTelegramOutbox } from "@/lib/telegram";
 import { settingsSchema } from "@/lib/validation";
 
 export const runtime = "nodejs";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const session = await getSession();
     if (!session) return NextResponse.json({ error: "Authentification requise." }, { status: 401 });
@@ -50,7 +51,7 @@ export async function GET() {
       },
     });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }
 
@@ -99,8 +100,9 @@ export async function PATCH(request: Request) {
         error: error instanceof Error ? error.message : "Erreur inconnue.",
       });
     }
+    await recordPlatformActivity(session.shopId, "adminActions");
     return NextResponse.json({ ok: true });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }

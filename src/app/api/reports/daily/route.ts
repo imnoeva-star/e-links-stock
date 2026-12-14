@@ -54,7 +54,7 @@ function localDayStart(dateKey: string, timezone: string) {
   return new Date(guess);
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const session = await getSession();
     if (!session) return NextResponse.json({ error: "Authentification requise." }, { status: 401 });
@@ -90,7 +90,7 @@ export async function GET() {
       } : null),
     });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }
 
@@ -281,7 +281,7 @@ export async function POST(request: Request) {
       },
     });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }
 

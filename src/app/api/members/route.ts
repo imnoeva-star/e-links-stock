@@ -4,11 +4,12 @@ import { assertSameOrigin, handleApiError, readJson } from "@/lib/api";
 import { getSession, hashPassword } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { shopMemberships, users } from "@/lib/db/schema";
+import { recordPlatformActivity } from "@/lib/platform-monitoring";
 import { memberCreateSchema, memberUpdateSchema } from "@/lib/validation";
 
 export const runtime = "nodejs";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const session = await getSession();
     if (!session) return NextResponse.json({ error: "Authentification requise." }, { status: 401 });
@@ -24,7 +25,7 @@ export async function GET() {
       .where(eq(shopMemberships.shopId, session.shopId));
     return NextResponse.json({ members });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }
 
@@ -62,9 +63,10 @@ export async function POST(request: Request) {
       return { ...user, role: input.role, active: true };
     });
     if (!member) return NextResponse.json({ error: "Cette adresse e-mail est déjà utilisée." }, { status: 409 });
+    await recordPlatformActivity(session.shopId, "adminActions");
     return NextResponse.json({ member }, { status: 201 });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }
 
@@ -112,8 +114,9 @@ export async function PATCH(request: Request) {
     });
     if (updated === "missing") return NextResponse.json({ error: "Compte introuvable dans cette boutique." }, { status: 404 });
     if (updated === "last-admin") return NextResponse.json({ error: "La boutique doit conserver au moins un Admin actif." }, { status: 409 });
+    await recordPlatformActivity(session.shopId, "adminActions");
     return NextResponse.json({ ok: true });
   } catch (error) {
-    return handleApiError(error);
+    return handleApiError(error, request);
   }
 }
