@@ -23,6 +23,7 @@ type Settings = {
 };
 type TelegramBotLink = { botUsername: string; link: string };
 type ActionNotice = { text: string; error?: boolean };
+type SaleFeedback = { status: "saving" | "success" | "error"; text: string };
 type Report = {
   reportDate: string; generatedAt: string; currency: string; salesCount: number; salesTotal: string;
   currencyTotals?: Array<{ currency: string; salesCount: number; salesTotal: string }>;
@@ -102,6 +103,13 @@ function initials(name: string) {
   return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("");
 }
 
+function saleItemMatchKey(item: Pick<StockItem, "brandName" | "modelName">) {
+  return [item.brandName, item.modelName]
+    .map((value) => value.trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .toLocaleLowerCase("fr").replace(/\s+/g, " "))
+    .join("::");
+}
+
 function dateKeyInZone(date: Date, timezone: string) {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: timezone,
@@ -139,6 +147,7 @@ export default function StockApp() {
   const [filter, setFilter] = useState("");
   const [saleItemId, setSaleItemId] = useState("");
   const [saleQuantity, setSaleQuantity] = useState("1");
+  const [saleFeedback, setSaleFeedback] = useState<SaleFeedback | null>(null);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [working, setWorking] = useState(false);
   const [resendingSignupCode, setResendingSignupCode] = useState(false);
@@ -356,6 +365,18 @@ export default function StockApp() {
     }
     return Array.from(groups.entries());
   }, [filteredStock]);
+  const similarSaleItemIds = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of activeStock) {
+      if (item.quantity <= 0 || item.unitPrice === null) continue;
+      const key = saleItemMatchKey(item);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return new Set(activeStock
+      .filter((item) => item.quantity > 0 && item.unitPrice !== null &&
+        (counts.get(saleItemMatchKey(item)) ?? 0) > 1)
+      .map((item) => item.id));
+  }, [activeStock]);
   const lowStock = activeStock.filter((item) => item.quantity <= item.lowStockThreshold);
   const unitsAvailable = activeStock.reduce((sum, item) => sum + item.quantity, 0);
   const selectedSaleItem = activeStock.find((item) => item.id === saleItemId);
@@ -563,14 +584,42 @@ export default function StockApp() {
       setNotice({ text: "Choisissez un article et une quantité disponible.", error: true });
       return;
     }
-    const saved = await runAction(() => api("/api/sales", "POST", {
-      idempotencyKey: crypto.randomUUID(),
-      stockItemId: selectedSaleItem.id,
-      quantity: saleQuantityValue,
-    }), "Vente enregistrée. Le stock a été mis à jour.");
-    if (saved) {
+    const soldItem = selectedSaleItem;
+    const soldQuantity = saleQuantityValue;
+    const total = Math.round(Number(soldItem.unitPrice) * 100) * soldQuantity / 100;
+    setWorking(true);
+    setNotice(null);
+    setSaleFeedback({ status: "saving", text: "Enregistrement de la vente…" });
+    try {
+      const result = await api<{ saleId: string; stockRemaining?: number; duplicate?: boolean }>("/api/sales", "POST", {
+        idempotencyKey: crypto.randomUUID(),
+        stockItemId: soldItem.id,
+        quantity: soldQuantity,
+      });
+      const stockRemaining = result.stockRemaining;
+      setSaleFeedback({
+        status: "success",
+        text: `${result.duplicate ? "Vente déjà enregistrée" : "Vente enregistrée"} : ${soldQuantity} × ${soldItem.brandName} ${soldItem.modelName} · ${soldItem.categoryName} · ${money(total, soldItem.currency)} · ${typeof stockRemaining === "number" ? `stock restant : ${stockRemaining}.` : "stock à actualiser."}`,
+      });
+      if (typeof stockRemaining === "number") {
+        setCatalog((current) => ({
+          ...current,
+          stock: current.stock.map((item) => item.id === soldItem.id
+            ? { ...item, quantity: stockRemaining }
+            : item),
+        }));
+      }
       setSaleItemId("");
       setSaleQuantity("1");
+      setFilter("");
+      void loadWorkspace();
+    } catch (error) {
+      setSaleFeedback({
+        status: "error",
+        text: error instanceof Error ? error.message : "La vente n’a pas pu être enregistrée.",
+      });
+    } finally {
+      setWorking(false);
     }
   }
 
@@ -818,10 +867,15 @@ export default function StockApp() {
               <div className="panel sale-panel">
                 <div className="panel-heading"><div><h3>Enregistrer une vente</h3><p>Le stock est vérifié et décrémenté immédiatement.</p></div><span className="panel-symbol">▣</span></div>
                 <form className="form-stack" onSubmit={sellItem}>
+                  {saleFeedback && <p className={`sale-feedback sale-feedback-${saleFeedback.status}`} role="status" aria-live="polite">
+                    <strong>{saleFeedback.status === "saving" ? "Enregistrement…" : saleFeedback.status === "success" ? "Vente confirmée" : "Vente non enregistrée"}</strong>
+                    <span>{saleFeedback.text}</span>
+                  </p>}
                   <label>Rechercher un article<input value={filter} onChange={(event) => {
                     setFilter(event.target.value);
                     setSaleItemId("");
                     setSaleQuantity("1");
+                    setSaleFeedback(null);
                   }} placeholder="Type, marque ou modèle…" /></label>
                   <fieldset className="sale-item-picker">
                     <legend>Choisir un article en stock</legend>
@@ -841,12 +895,14 @@ export default function StockApp() {
                                   onChange={() => {
                                     setSaleItemId(item.id);
                                     setSaleQuantity("1");
+                                    setSaleFeedback(null);
                                   }}
                                 />
                                 <span className="sale-item-option-copy">
                                   <span className="sale-item-option-type">Type / accessoire · {item.categoryName}</span>
                                   <span className="sale-item-option-name"><strong>{item.brandName}</strong><span>{item.modelName}</span></span>
                                   <span className="sale-item-option-price">Prix unitaire · {money(item.unitPrice, item.currency)}</span>
+                                  {similarSaleItemIds.has(item.id) && <span className="sale-item-ambiguity">Fiches similaires — vérifier type et devise</span>}
                                 </span>
                                 <span className="sale-item-option-stock"><strong>{item.quantity}</strong><span>en stock</span></span>
                               </label>
@@ -859,13 +915,15 @@ export default function StockApp() {
                     </p>}
                   </fieldset>
                   {selectedSaleItem && <div className="sale-selected-item">
+                    <div className="sale-selected-heading"><span>Article sélectionné</span><strong>{selectedSaleItem.brandName} · {selectedSaleItem.modelName}</strong></div>
                     <div><span>Type / accessoire</span><strong>{selectedSaleItem.categoryName}</strong></div>
-                    <div><span>Marque</span><strong>{selectedSaleItem.brandName}</strong></div>
-                    <div><span>Article / modèle</span><strong>{selectedSaleItem.modelName}</strong></div>
                     <div><span>Disponible maintenant</span><strong>{selectedSaleItem.quantity} unité(s)</strong></div>
                     <div><span>Prix unitaire</span><strong>{money(selectedSaleItem.unitPrice, selectedSaleItem.currency)}</strong></div>
                   </div>}
-                  <label>Quantité<input name="quantity" type="number" min="1" max={selectedSaleItem?.quantity} step="1" required value={saleQuantity} onChange={(event) => setSaleQuantity(event.target.value)} aria-invalid={Boolean(selectedSaleItem) && !saleQuantityValid} /></label>
+                  <label>Quantité<input name="quantity" type="number" min="1" max={selectedSaleItem?.quantity} step="1" required value={saleQuantity} onChange={(event) => {
+                    setSaleQuantity(event.target.value);
+                    setSaleFeedback(null);
+                  }} aria-invalid={Boolean(selectedSaleItem) && !saleQuantityValid} /></label>
                   {selectedSaleItem && !saleQuantityValid && <p className="field-error" role="status">La quantité doit être comprise entre 1 et {selectedSaleItem.quantity} unité(s).</p>}
                   {selectedSaleItem && <div className="sale-live-total"><span>Total estimé</span><strong>{money(Number(selectedSaleItem.unitPrice) * (Number.isFinite(saleQuantityValue) ? saleQuantityValue : 0), selectedSaleItem.currency)}</strong></div>}
                   {activeStock.some((item) => item.unitPrice === null) && <p className="field-error" role="status">
