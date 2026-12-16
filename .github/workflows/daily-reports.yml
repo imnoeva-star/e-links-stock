@@ -2,7 +2,7 @@ name: Process E-Links reports and Telegram alerts
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "2-59/5 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -11,7 +11,7 @@ permissions:
 jobs:
   process:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
       - name: Process scheduled reports and pending alerts
         env:
@@ -23,7 +23,9 @@ jobs:
             echo "Configure the CRON_SECRET Actions secret with the same value as the Render service."
             exit 1
           fi
-          curl --fail-with-body --silent --show-error --max-time 90 \
+          curl --fail-with-body --silent --show-error \
+            --connect-timeout 20 --max-time 90 \
+            --retry 2 --retry-delay 10 --retry-max-time 120 \
             -X POST "${APP_URL%/}/api/cron" \
             -H "Authorization: Bearer ${CRON_SECRET}" \
             -H "Content-Type: application/json"

@@ -92,7 +92,18 @@ export async function POST(request: Request) {
 
     const [existing] = await db.select({ id: sales.id }).from(sales)
       .where(and(eq(sales.shopId, session.shopId), eq(sales.idempotencyKey, idempotencyKey))).limit(1);
-    if (existing) return NextResponse.json({ saleId: existing.id, duplicate: true });
+    if (existing) {
+      try {
+        await drainTelegramOutbox(session.shopId, 1, `sale:${existing.id}`);
+      } catch (error) {
+        console.error("[sales] could not deliver existing sale notification", {
+          shopId: session.shopId,
+          saleId: existing.id,
+          error: error instanceof Error ? error.message : "Erreur inconnue.",
+        });
+      }
+      return NextResponse.json({ saleId: existing.id, duplicate: true });
+    }
 
     const [settings] = await db.select({
       pricesEnabled: shopSettings.pricesEnabled,
@@ -196,11 +207,23 @@ export async function POST(request: Request) {
       };
     });
 
-    await recordPlatformActivity(session.shopId, "sales");
     try {
-      await drainTelegramOutbox(session.shopId, 5);
+      await drainTelegramOutbox(session.shopId, 1, `sale:${saleData.id}`);
     } catch (error) {
-      console.error("Could not enqueue or deliver sale notification", error);
+      console.error("[sales] could not deliver sale notification", {
+        shopId: session.shopId,
+        saleId: saleData.id,
+        error: error instanceof Error ? error.message : "Erreur inconnue.",
+      });
+    }
+    try {
+      await recordPlatformActivity(session.shopId, "sales");
+    } catch (error) {
+      console.error("[sales] could not record platform activity", {
+        shopId: session.shopId,
+        saleId: saleData.id,
+        error: error instanceof Error ? error.message : "Erreur inconnue.",
+      });
     }
     return NextResponse.json({ saleId: saleData.id, stockRemaining: saleData.remaining }, { status: 201 });
   } catch (error) {

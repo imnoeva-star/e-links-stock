@@ -25,6 +25,7 @@ export class TelegramApiError extends Error {
     message: string,
     readonly statusCode = 502,
     readonly telegramErrorCode: number | null = null,
+    readonly retryAfterSeconds: number | null = null,
   ) {
     super(message);
     this.name = "TelegramApiError";
@@ -98,16 +99,26 @@ async function callTelegramApi<T>(method: TelegramMethod, body?: Record<string, 
     result?: unknown;
     description?: unknown;
     error_code?: unknown;
+    parameters?: unknown;
   };
   const errorCode = typeof result.error_code === "number" ? result.error_code : null;
   if (!response.ok || result.ok !== true) {
     const description = typeof result.description === "string"
       ? result.description.slice(0, 300)
       : "la requête a été refusée.";
+    const parameters = typeof result.parameters === "object" && result.parameters !== null
+      ? result.parameters as { retry_after?: unknown }
+      : null;
+    const retryAfterSeconds = typeof parameters?.retry_after === "number" &&
+      Number.isInteger(parameters.retry_after) &&
+      parameters.retry_after > 0
+      ? parameters.retry_after
+      : null;
     throw new TelegramApiError(
       `Telegram ${method} a échoué (HTTP ${response.status}) : ${description}`,
       502,
       errorCode,
+      retryAfterSeconds,
     );
   }
   return result.result as T;
@@ -224,7 +235,11 @@ export async function drainTelegramOutbox(shopId: string, limit = 10, dedupeKey?
       const errorText = error instanceof Error ? error.message.slice(0, 500) : "Erreur d'envoi inconnue.";
       const errorCode = error instanceof TelegramApiError ? error.telegramErrorCode : null;
       const permanentFailure = errorCode !== null && errorCode >= 400 && errorCode < 500 && errorCode !== 429;
-      const failed = permanentFailure || attempts >= 8;
+      const failed = permanentFailure;
+      const retryAfterSeconds = error instanceof TelegramApiError ? error.retryAfterSeconds : null;
+      const retryDelayMs = retryAfterSeconds === null
+        ? delayMinutes * 60_000
+        : retryAfterSeconds * 1000;
       console.error("[telegram] delivery failed", {
         shopId,
         outboxId: message.id,
@@ -232,11 +247,12 @@ export async function drainTelegramOutbox(shopId: string, limit = 10, dedupeKey?
         attempt: attempts,
         status: failed ? "failed" : "retry_pending",
         error: errorText,
+        retryAfterSeconds,
       });
       await db.update(notificationOutbox).set({
         status: failed ? "failed" : "pending",
         attempts,
-        nextAttemptAt: new Date(Date.now() + delayMinutes * 60_000),
+        nextAttemptAt: new Date(Date.now() + retryDelayMs),
         lastError: errorText,
       }).where(and(
         eq(notificationOutbox.id, message.id),

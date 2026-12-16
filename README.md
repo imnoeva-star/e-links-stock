@@ -31,7 +31,7 @@ Avant le déploiement de cette version, appliquez les migrations manquantes jusq
 
 ## Tâches planifiées
 
-Le workflow GitHub Actions `.github/workflows/daily-reports.yml` appelle `POST /api/cron` toutes les cinq minutes sur `https://e-links-stock.onrender.com`. Dans **GitHub → Settings → Secrets and variables → Actions**, créer le secret `CRON_SECRET` avec la même valeur que la variable `CRON_SECRET` du service Render. Sans ce secret, les exécutions planifiées échouent avant d’appeler l’application. Le service vérifie l’heure locale configurée par boutique, génère les rapports quotidiens une seule fois et traite les notifications en attente.
+Le workflow GitHub Actions `.github/workflows/daily-reports.yml` appelle `POST /api/cron` toutes les cinq minutes sur `https://e-links-stock.onrender.com`, avec des tentatives supplémentaires en cas d’erreur réseau ou de démarrage lent de Render. Dans **GitHub → Settings → Secrets and variables → Actions**, créer le secret `CRON_SECRET` avec la même valeur que la variable `CRON_SECRET` du service Render. Sans ce secret, les exécutions planifiées échouent avant d’appeler l’application. Le service vérifie l’heure locale configurée par boutique, génère les rapports quotidiens une seule fois et traite les notifications en attente.
 
 Le rapport super-admin utilise le même bot E-Links et la destination `PLATFORM_TELEGRAM_CHAT_ID` (configurée dans Render, jamais affichée dans le dashboard). `PLATFORM_REPORT_TIME` et `PLATFORM_REPORT_TIMEZONE` définissent l’envoi automatique quotidien ; par défaut `20:00` dans `Africa/Kinshasa`. Les incidents serveur sont regroupés par code et route et alertés au plus une fois toutes les 30 minutes. Depuis `/platform-admin`, l’opérateur peut analyser l’activité sur 7/30/90 jours, acquitter ou résoudre les incidents (avec notification Telegram) et déclencher un bilan à la demande. Les échecs d’envoi du rapport automatique sont retentés par l’ordonnanceur.
 
@@ -46,7 +46,7 @@ Render est connecté à un autre compte GitHub dans l’espace actuel. Pour dép
 - Les boutiques sont isolées côté serveur à partir de l’adhésion de la session ; un `shop_id` fourni par le navigateur ne détermine jamais l’accès.
 - Les relations entre catalogue, stocks, ventes et mouvements sont protégées par des clés étrangères composées incluant la boutique.
 - Une vente et son mouvement de stock sont validés dans une transaction. Une mise à jour conditionnelle empêche les quantités négatives ; une clé d’idempotence et une contrainte unique empêchent la double vente.
-- Les événements Telegram sont conservés dans une outbox transactionnelle et retentés par l’ordonnanceur.
+- Les événements Telegram sont conservés dans une outbox transactionnelle. Une alerte de vente est envoyée avant les autres éléments en attente; les erreurs temporaires sont retentées avec le délai Telegram lorsqu’il est fourni, tandis que les refus permanents restent visibles et peuvent être réessayés après correction des paramètres.
 - Le cache PWA ne contient ni données de boutique ni réponses API. Les ventes et approvisionnements nécessitent une connexion.
 
 ## Validation
