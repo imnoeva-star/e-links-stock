@@ -18,8 +18,21 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Vérifiez les informations saisies.", details: parsed.error.flatten() }, { status: 422 });
     }
 
-    if (!process.env.RESEND_API_KEY?.trim() || !process.env.EMAIL_FROM?.trim()) {
-      return NextResponse.json({ error: "L’envoi des codes n’est pas encore configuré. Réessayez plus tard." }, { status: 503 });
+    const apiKeyConfigured = Boolean(process.env.RESEND_API_KEY?.trim());
+    const fromConfigured = Boolean(process.env.EMAIL_FROM?.trim());
+    if (!apiKeyConfigured || !fromConfigured) {
+      console.error("[signup] email sending skipped", {
+        reason: "missing_configuration",
+        apiKeyConfigured,
+        fromConfigured,
+      });
+      const missing = [
+        ...(!apiKeyConfigured ? ["RESEND_API_KEY"] : []),
+        ...(!fromConfigured ? ["EMAIL_FROM"] : []),
+      ];
+      return NextResponse.json({
+        error: `Envoi bloqué : configurez ${missing.join(" et ")} dans les variables Render.`,
+      }, { status: 503 });
     }
 
     const input = parsed.data;
@@ -68,20 +81,24 @@ export async function POST(request: Request) {
     });
 
     if (result === "registered") {
+      console.info("[signup] email sending skipped", { reason: "email_already_registered" });
       return NextResponse.json({ error: "Cette adresse e-mail possède déjà un compte. Connectez-vous plutôt." }, { status: 409 });
     }
     if (result === "throttled") {
+      console.info("[signup] email sending skipped", { reason: "signup_throttled" });
       return NextResponse.json({ error: "Un code vient d’être envoyé. Attendez une minute avant de demander un nouvel envoi." }, { status: 429 });
     }
 
     try {
-      await sendSignupVerificationEmail(input.email, code);
+      const delivery = await sendSignupVerificationEmail(input.email, code);
+      return NextResponse.json({
+        verificationRequired: true,
+        deliveryMode: delivery.mode,
+      }, { status: 202 });
     } catch (error) {
       if (!(error instanceof EmailDeliveryError)) throw error;
-      return NextResponse.json({ error: "Le code n’a pas pu être envoyé. Vérifiez la configuration e-mail ou réessayez dans une minute." }, { status: 503 });
+      return NextResponse.json({ error: error.message }, { status: 503 });
     }
-
-    return NextResponse.json({ verificationRequired: true }, { status: 202 });
   } catch (error) {
     return handleApiError(error, request);
   }

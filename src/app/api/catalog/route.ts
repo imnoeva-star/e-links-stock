@@ -236,6 +236,19 @@ export async function DELETE(request: Request) {
     const scope = session.shopId;
     if (parsed.data.hard) {
       const deleted = await db.transaction(async (tx) => {
+        if (kind === "stock") {
+          const [item] = await tx.select({ id: stockItems.id }).from(stockItems)
+            .where(and(eq(stockItems.shopId, scope), eq(stockItems.id, id)))
+            .for("update")
+            .limit(1);
+          if (!item) return "missing";
+
+          await tx.update(saleLines).set({ stockItemId: null })
+            .where(and(eq(saleLines.shopId, scope), eq(saleLines.stockItemId, id)));
+          await tx.update(stockMovements).set({ stockItemId: null })
+            .where(and(eq(stockMovements.shopId, scope), eq(stockMovements.stockItemId, id)));
+        }
+
         let references = 0;
         if (kind === "category") {
           const [result] = await tx.select({ value: count() }).from(stockItems)
@@ -249,7 +262,7 @@ export async function DELETE(request: Request) {
           const [result] = await tx.select({ value: count() }).from(stockItems)
             .where(and(eq(stockItems.shopId, scope), eq(stockItems.modelId, id)));
           references = result.value;
-        } else {
+        } else if (kind !== "stock") {
           const [movementCount] = await tx.select({ value: count() }).from(stockMovements)
             .where(and(eq(stockMovements.shopId, scope), eq(stockMovements.stockItemId, id)));
           const [saleCount] = await tx.select({ value: count() }).from(saleLines)
@@ -270,7 +283,7 @@ export async function DELETE(request: Request) {
       }
       if (deleted === "missing") return NextResponse.json({ error: "Élément introuvable dans cette boutique." }, { status: 404 });
       await recordPlatformActivity(scope, "catalogChanges");
-      return NextResponse.json({ ok: true, deleted: true });
+      return NextResponse.json({ ok: true, deleted: true, historyPreserved: kind === "stock" });
     }
 
     const table = kind === "category" ? categories

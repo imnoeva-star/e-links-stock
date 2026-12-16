@@ -15,7 +15,13 @@ Application indépendante de gestion multi-boutiques pour stocks, ventes, alerte
 4. Lancer l’application : `npm run dev`
 5. Ouvrir `http://localhost:3000`, créer une boutique et confirmer l’adresse e-mail avec le code envoyé. Un essai de 7 jours est ouvert automatiquement.
 
-Les variables d’environnement sont lues côté serveur. Configurez dans Resend un expéditeur vérifié et affectez-le à `EMAIL_FROM`. `TELEGRAM_BOT_TOKEN` est facultatif au démarrage ; il est requis pour envoyer les notifications. Le bot central E-Links utilise un `chat_id` distinct par boutique, défini dans ses paramètres.
+Les variables d’environnement sont lues côté serveur. Configurez dans Resend un expéditeur vérifié et affectez-le à `EMAIL_FROM`. Si `EMAIL_FROM` est `onboarding@resend.dev` (ou un nom d’affichage autour de cette adresse), Resend fonctionne en mode test : les codes sont envoyés à `RESEND_TEST_TO_EMAIL`, ou à la première adresse valide de `PLATFORM_ADMIN_EMAILS` si cette variable est vide. Cette destination doit être autorisée dans le compte Resend. Le sujet et le corps rappellent l’adresse du propriétaire et son code; l’interface lui indique que le message a été redirigé vers la boîte administrateur. Pour envoyer directement à chaque propriétaire, vérifiez un domaine dans Resend et utilisez une adresse de ce domaine comme `EMAIL_FROM`. `TELEGRAM_BOT_TOKEN` est facultatif au démarrage ; il est requis pour envoyer les notifications. Le bot central E-Links utilise un `chat_id` distinct par boutique, défini dans ses paramètres.
+
+Si un code n’arrive pas, vérifiez dans Resend l’événement associé à l’envoi et l’état de vérification du domaine de `EMAIL_FROM` (SPF/DKIM), puis recherchez le message dans Spam/Indésirables. Une réponse acceptée par l’API confirme la prise en charge par Resend, pas son arrivée en boîte de réception. L’écran de confirmation permet de demander un nouveau code après une minute.
+
+## Gestion des fiches de stock
+
+Dans **Catalogue**, supprimer une fiche de stock retire uniquement cette fiche. Les ventes enregistrées et les mouvements correspondants restent dans l’historique, détachés de la fiche supprimée. Pour simplement masquer un article tout en gardant sa fiche, utilisez plutôt l’action de désactivation. Cette option nécessite la migration `0008_vengeful_ma_gnuci` avant le déploiement.
 
 ## Console plateforme
 

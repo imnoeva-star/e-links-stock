@@ -213,7 +213,7 @@ export const saleLines = pgTable(
     id: uuid("id").defaultRandom().primaryKey(),
     shopId: uuid("shop_id").notNull().references(() => shops.id, { onDelete: "cascade" }),
     saleId: uuid("sale_id").notNull(),
-    stockItemId: uuid("stock_item_id").notNull(),
+    stockItemId: uuid("stock_item_id"),
     categoryName: varchar("category_name", { length: 80 }).notNull(),
     brandName: varchar("brand_name", { length: 80 }).notNull(),
     modelName: varchar("model_name", { length: 100 }).notNull(),
@@ -244,7 +244,7 @@ export const stockMovements = pgTable(
   {
     id: uuid("id").defaultRandom().primaryKey(),
     shopId: uuid("shop_id").notNull().references(() => shops.id, { onDelete: "cascade" }),
-    stockItemId: uuid("stock_item_id").notNull(),
+    stockItemId: uuid("stock_item_id"),
     saleLineId: uuid("sale_line_id"),
     type: varchar("type", { length: 16 }).$type<"opening" | "restock" | "sale" | "adjustment">().notNull(),
     quantityDelta: integer("quantity_delta").notNull(),

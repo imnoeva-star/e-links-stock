@@ -57,6 +57,13 @@
       "when": 1797250421267,
       "tag": "0007_famous_molten_man",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797317368760,
+      "tag": "0008_vengeful_ma_gnuci",
+      "breakpoints": true
     }
   ]
 }

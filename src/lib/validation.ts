@@ -20,6 +20,10 @@ export const setupSchema = z.object({
 
 export const signupSchema = setupSchema;
 
+export const signupResendSchema = z.object({
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+});
+
 export const signupVerificationSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
   code: z.string().regex(/^\d{6}$/),

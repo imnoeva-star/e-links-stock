@@ -137,6 +137,7 @@ export default function StockApp() {
   const [saleQuantity, setSaleQuantity] = useState("1");
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [working, setWorking] = useState(false);
+  const [resendingSignupCode, setResendingSignupCode] = useState(false);
   const [passwordVisible, setPasswordVisible] = useState(false);
 
   const showError = useCallback((error: unknown) => {
@@ -376,7 +377,10 @@ export default function StockApp() {
     setNotice(null);
     try {
       if (authMode === "signup") {
-        const response = await api<{ verificationRequired: boolean }>("/api/signup", "POST", {
+        const response = await api<{
+          verificationRequired: boolean;
+          deliveryMode: "direct" | "resend_test";
+        }>("/api/signup", "POST", {
           shopName: form.get("shopName"),
           fullName: form.get("fullName"),
           email: form.get("email"),
@@ -387,8 +391,14 @@ export default function StockApp() {
         if (response.verificationRequired) {
           setVerificationEmail(String(form.get("email") ?? ""));
           setAuthMode("verify");
-          setNotice({ text: "Code de confirmation envoyé par e-mail.", error: false });
+          setNotice({
+            text: response.deliveryMode === "resend_test"
+              ? "Mode test Resend : Resend a accepté l’envoi vers la boîte administrateur configurée. Le code concerne l’adresse saisie; demandez-le à l’administrateur."
+              : "Demande acceptée par Resend. Vérifiez la boîte de réception, les spams et les indésirables. Vous pourrez renvoyer le code après une minute.",
+            error: false,
+          });
         }
+
         return;
       }
       if (authMode === "verify") {
@@ -420,6 +430,24 @@ export default function StockApp() {
       showError(error);
     } finally {
       setWorking(false);
+    }
+  }
+
+  async function resendSignupCode() {
+    setResendingSignupCode(true);
+    setNotice(null);
+    try {
+      const response = await api<{ deliveryMode: "direct" | "resend_test" }>("/api/signup/resend", "POST", { email: verificationEmail });
+      setNotice({
+        text: response.deliveryMode === "resend_test"
+          ? "Mode test Resend : Resend a accepté le renvoi vers la boîte administrateur configurée. Demandez le code à l’administrateur."
+          : "Demande de renvoi acceptée. Vérifiez la boîte de réception, les spams et les indésirables.",
+        error: false,
+      });
+    } catch (error) {
+      showError(error);
+    } finally {
+      setResendingSignupCode(false);
     }
   }
 
@@ -483,10 +511,13 @@ export default function StockApp() {
   }
 
   async function deleteCatalogItem(kind: string, item: { id: string; name: string }) {
-    if (!window.confirm(`Supprimer définitivement « ${item.name} » ? Cette suppression est possible uniquement si aucun historique ne le référence.`)) return;
+    const message = kind === "stock"
+      ? `Supprimer la fiche de stock « ${item.name} » ? Les ventes déjà enregistrées et les mouvements de stock seront conservés dans l’historique, sans lien avec cette fiche.`
+      : `Supprimer définitivement « ${item.name} » ? Cette suppression est possible uniquement si aucun historique ne le référence.`;
+    if (!window.confirm(message)) return;
     await runAction(
       () => api("/api/catalog", "DELETE", { kind, id: item.id, hard: true }),
-      kind === "stock" ? "Article supprimé." : "Élément supprimé.",
+      kind === "stock" ? "Fiche de stock supprimée. Les ventes et mouvements historiques sont conservés." : "Élément supprimé.",
     );
   }
 
@@ -588,7 +619,12 @@ export default function StockApp() {
             {authMode === "verify" && <label>Code reçu par e-mail<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} required placeholder="000000" /></label>}
             <button className="button button-primary button-wide" disabled={working}>{working ? "Veuillez patienter…" : authMode === "signup" ? "Continuer par e-mail" : authMode === "verify" ? "Confirmer et créer ma boutique" : "Se connecter"}</button>
           </form>
-          {authMode === "verify" && <button className="text-button auth-back-button" onClick={() => setAuthMode("signup")}>Modifier l’inscription</button>}
+          {authMode === "verify" && <div className="auth-verification-actions">
+            <button type="button" className="text-button" disabled={resendingSignupCode || working} onClick={() => void resendSignupCode()}>
+              {resendingSignupCode ? "Renvoi…" : "Renvoyer le code"}
+            </button>
+            <button type="button" className="text-button auth-back-button" onClick={() => setAuthMode("signup")}>Modifier l’inscription</button>
+          </div>}
           {notice && <p className={notice.error ? "notice notice-error" : "notice"}>{notice.text}</p>}
           <p className="auth-footnote">Données isolées par boutique · Confirmation par e-mail · Essai gratuit 7 jours</p>
         </section>
@@ -1136,7 +1172,7 @@ function CatalogManager({ catalog, working, submit, toggle, deleteItem, rename, 
         </div>
         <button className="button button-secondary" disabled={working}>Créer la fiche de stock</button>
       </form>
-      <div className="catalog-stock-list">{catalog.stock.map((item) => <div className={`catalog-stock-row ${item.active ? "" : "is-inactive"}`} key={item.id}><span><strong>{item.brandName} {item.modelName}</strong><small>{item.categoryName} · {item.quantity} unité(s) · {money(item.unitPrice, item.currency)} · alerte à {item.lowStockThreshold}</small></span><button className="mini-icon-button" title="Modifier prix, devise et seuil" onClick={() => void editStock(item)}>✎</button><button className="mini-icon-button" title={item.active ? "Désactiver" : "Réactiver"} onClick={() => void toggle("stock", item)}>{item.active ? "−" : "+"}</button><button className="mini-icon-button delete-icon" title="Supprimer si aucun historique" onClick={() => void deleteItem("stock", { id: item.id, name: `${item.brandName} ${item.modelName} · ${item.categoryName}` })}>×</button></div>)}</div>
+      <div className="catalog-stock-list">{catalog.stock.map((item) => <div className={`catalog-stock-row ${item.active ? "" : "is-inactive"}`} key={item.id}><span><strong>{item.brandName} {item.modelName}</strong><small>{item.categoryName} · {item.quantity} unité(s) · {money(item.unitPrice, item.currency)} · alerte à {item.lowStockThreshold}</small></span><button className="mini-icon-button" title="Modifier prix, devise et seuil" onClick={() => void editStock(item)}>✎</button><button className="mini-icon-button" title={item.active ? "Désactiver" : "Réactiver"} onClick={() => void toggle("stock", item)}>{item.active ? "−" : "+"}</button><button className="mini-icon-button delete-icon" title="Supprimer la fiche; conserver ventes et mouvements" onClick={() => void deleteItem("stock", { id: item.id, name: `${item.brandName} ${item.modelName} · ${item.categoryName}` })}>×</button></div>)}</div>
     </CatalogCard>
   </div>;
 }

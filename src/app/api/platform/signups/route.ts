@@ -60,16 +60,21 @@ export async function POST(request: Request) {
       return "sent";
     });
 
-    if (result === "missing") return NextResponse.json({ error: "Demande de création introuvable ou expirée." }, { status: 404 });
-    if (result === "throttled") return NextResponse.json({ error: "Un code a déjà été renvoyé récemment. Patientez une minute." }, { status: 429 });
+    if (result === "missing") {
+      console.info("[platform-signup-resend] sending skipped", { reason: "pending_signup_not_found" });
+      return NextResponse.json({ error: "Demande de création introuvable ou expirée." }, { status: 404 });
+    }
+    if (result === "throttled") {
+      console.info("[platform-signup-resend] sending skipped", { reason: "resend_throttled" });
+      return NextResponse.json({ error: "Un code a déjà été renvoyé récemment. Patientez une minute." }, { status: 429 });
+    }
     try {
-      await sendSignupVerificationEmail(email, code);
+      const delivery = await sendSignupVerificationEmail(email, code);
+      return NextResponse.json({ ok: true, deliveryMode: delivery.mode });
     } catch (error) {
       if (!(error instanceof EmailDeliveryError)) throw error;
-      return NextResponse.json({ error: "Le code n’a pas pu être envoyé. Vérifiez la configuration Resend." }, { status: 503 });
+      return NextResponse.json({ error: error.message }, { status: 503 });
     }
-
-    return NextResponse.json({ ok: true });
   } catch (error) {
     return handleApiError(error, request);
   }

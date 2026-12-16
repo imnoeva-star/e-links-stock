@@ -422,8 +422,13 @@ export default function PlatformConsole({
     setWorkingEmail(email);
     setNotice(null);
     try {
-      await platformApi("/api/platform/signups", "POST", { email });
-      setNotice({ text: `Nouveau code envoyé à ${email}.`, error: false });
+      const response = await platformApi<{ deliveryMode: "direct" | "resend_test" }>("/api/platform/signups", "POST", { email });
+      setNotice({
+        text: response.deliveryMode === "resend_test"
+          ? `Code de ${email} redirigé vers la boîte de test Resend configurée.`
+          : `Nouveau code envoyé à ${email}.`,
+        error: false,
+      });
       await reload();
     } catch (error) {
       setNotice({ text: error instanceof Error ? error.message : "Échec de l’envoi du code.", error: true });
