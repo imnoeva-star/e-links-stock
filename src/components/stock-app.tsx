@@ -813,23 +813,55 @@ export default function StockApp() {
             onNavigate={navigateTo}
           />}
           {page === "sales" && <section className="page-section">
-            <PageHeading eyebrow="POINT DE VENTE" title="Nouvelle vente" subtitle="Choisissez un article disponible et confirmez la quantité." />
+            <PageHeading eyebrow="POINT DE VENTE" title="Nouvelle vente" subtitle="Repérez le type d’article, la marque et le modèle avant de confirmer la quantité." />
             <div className="sale-layout">
               <div className="panel sale-panel">
                 <div className="panel-heading"><div><h3>Enregistrer une vente</h3><p>Le stock est vérifié et décrémenté immédiatement.</p></div><span className="panel-symbol">▣</span></div>
                 <form className="form-stack" onSubmit={sellItem}>
-                  <label>Rechercher un article<input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Modèle ou accessoire…" /></label>
-                  <label>Article
-                    <select name="stockItemId" required value={saleItemId} onChange={(event) => setSaleItemId(event.target.value)}>
-                      <option value="" disabled>Choisir un article en stock</option>
+                  <label>Rechercher un article<input value={filter} onChange={(event) => {
+                    setFilter(event.target.value);
+                    setSaleItemId("");
+                    setSaleQuantity("1");
+                  }} placeholder="Type, marque ou modèle…" /></label>
+                  <fieldset className="sale-item-picker">
+                    <legend>Choisir un article en stock</legend>
+                    {groupedSaleItems.length ? <div className="sale-item-list">
                       {groupedSaleItems.map(([category, items]) => (
-                        <optgroup key={category} label={category}>
-                          {items.map((item) => <option key={item.id} value={item.id}>{item.brandName} · {item.modelName} — {item.quantity} disponible(s)</option>)}
-                        </optgroup>
+                        <div className="sale-item-group" key={category}>
+                          <h4 className="sale-item-group-title">{category}<span>{items.length} article(s)</span></h4>
+                          <div className="sale-item-options">
+                            {items.map((item) => (
+                              <label className={`sale-item-option${saleItemId === item.id ? " is-selected" : ""}`} key={item.id}>
+                                <input
+                                  type="radio"
+                                  name="stockItemId"
+                                  value={item.id}
+                                  required
+                                  checked={saleItemId === item.id}
+                                  onChange={() => {
+                                    setSaleItemId(item.id);
+                                    setSaleQuantity("1");
+                                  }}
+                                />
+                                <span className="sale-item-option-copy">
+                                  <span className="sale-item-option-type">Type / accessoire · {item.categoryName}</span>
+                                  <span className="sale-item-option-name"><strong>{item.brandName}</strong><span>{item.modelName}</span></span>
+                                  <span className="sale-item-option-price">Prix unitaire · {money(item.unitPrice, item.currency)}</span>
+                                </span>
+                                <span className="sale-item-option-stock"><strong>{item.quantity}</strong><span>en stock</span></span>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
                       ))}
-                    </select>
-                  </label>
+                    </div> : <p className="field-hint">
+                      {filter.trim() ? "Aucun article ne correspond à cette recherche." : "Aucun article disponible avec un stock positif et un prix défini."}
+                    </p>}
+                  </fieldset>
                   {selectedSaleItem && <div className="sale-selected-item">
+                    <div><span>Type / accessoire</span><strong>{selectedSaleItem.categoryName}</strong></div>
+                    <div><span>Marque</span><strong>{selectedSaleItem.brandName}</strong></div>
+                    <div><span>Article / modèle</span><strong>{selectedSaleItem.modelName}</strong></div>
                     <div><span>Disponible maintenant</span><strong>{selectedSaleItem.quantity} unité(s)</strong></div>
                     <div><span>Prix unitaire</span><strong>{money(selectedSaleItem.unitPrice, selectedSaleItem.currency)}</strong></div>
                   </div>}
