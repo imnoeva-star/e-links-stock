@@ -45,7 +45,7 @@ export const platformSignupResendSchema = z.object({
 });
 
 export const platformMonitoringActionSchema = z.object({
-  action: z.literal("send_report"),
+  action: z.enum(["send_report", "send_test_report"]),
 });
 
 export const platformIncidentUpdateSchema = z.object({

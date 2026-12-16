@@ -238,6 +238,8 @@ input, select { color: var(--ink); }
 .telegram-status-error { color: #b94f58; }
 .telegram-status-sent { color: #26855f; }
 .telegram-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 15px; }
+.telegram-test-response { max-height: 260px; overflow: auto; margin: 12px 0 0; padding: 12px; border: 1px solid #dfe6f0; border-radius: 10px; color: #34425a; background: #f7f9fc; font: 10px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.telegram-test-response-error { border-color: #efc4c7; color: #9c3d46; background: #fff7f7; }
 .telegram-link-note a { color: #526dd1; font-weight: 700; }
 .settings-save-button { margin-top: 18px; }
 .sale-summary { align-self: start; padding: 23px; background: linear-gradient(155deg, #fff, #fafbff); }

@@ -8,6 +8,7 @@ import {
   getPlatformMonitoringOverview,
   notifyPlatformIncidentAction,
   processPlatformDailyReport,
+  sendPlatformDailyReportTest,
 } from "@/lib/platform-monitoring";
 import {
   platformIncidentUpdateSchema,
@@ -42,6 +43,12 @@ export async function POST(request: Request) {
     if (!session) return NextResponse.json({ error: "Accès super-admin requis." }, { status: 403 });
     const parsed = platformMonitoringActionSchema.safeParse(await readJson(request));
     if (!parsed.success) return NextResponse.json({ error: "Action de surveillance invalide." }, { status: 422 });
+    if (parsed.data.action === "send_test_report") {
+      const result = await sendPlatformDailyReportTest();
+      return NextResponse.json(result, {
+        status: result.telegram.ok ? 200 : result.configurationIssues.length ? 503 : 502,
+      });
+    }
     const report = await processPlatformDailyReport(new Date(), true);
     return NextResponse.json({ report });
   } catch (error) {

@@ -26,10 +26,86 @@ export class TelegramApiError extends Error {
     readonly statusCode = 502,
     readonly telegramErrorCode: number | null = null,
     readonly retryAfterSeconds: number | null = null,
+    readonly telegramDescription: string = message,
   ) {
     super(message);
     this.name = "TelegramApiError";
   }
+}
+
+export type TelegramConfigurationIssue = {
+  code: "TELEGRAM_BOT_TOKEN_MISSING" | "SHOP_CHAT_ID_MISSING" | "PLATFORM_CHAT_ID_MISSING";
+  message: string;
+  source: string;
+};
+
+export type TelegramApiSuccess = { ok: true; result: unknown };
+export type TelegramApiFailure = { ok: false; error_code: number | null; description: string };
+export type TelegramOutboxDrainResult = {
+  processed: number;
+  sent: number;
+  failed: number;
+  pending: number;
+  configurationIssues: TelegramConfigurationIssue[];
+};
+
+export function isTelegramBotConfigured() {
+  return Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim());
+}
+
+export function resolvePlatformTelegramDestination() {
+  const platformChatId = process.env.PLATFORM_TELEGRAM_CHAT_ID?.trim();
+  if (platformChatId) {
+    return { chatId: platformChatId, source: "PLATFORM_TELEGRAM_CHAT_ID" as const };
+  }
+  const fallbackChatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (fallbackChatId) {
+    return { chatId: fallbackChatId, source: "TELEGRAM_CHAT_ID" as const };
+  }
+  return { chatId: null, source: null };
+}
+
+export function getTelegramConfigurationIssues(
+  destination: { kind: "shop"; chatId: string | null | undefined } | { kind: "platform" },
+): TelegramConfigurationIssue[] {
+  const issues: TelegramConfigurationIssue[] = [];
+  if (!isTelegramBotConfigured()) {
+    issues.push({
+      code: "TELEGRAM_BOT_TOKEN_MISSING",
+      message: "TELEGRAM_BOT_TOKEN est absent ou vide.",
+      source: "Render: TELEGRAM_BOT_TOKEN",
+    });
+  }
+  if (destination.kind === "shop" && !destination.chatId?.trim()) {
+    issues.push({
+      code: "SHOP_CHAT_ID_MISSING",
+      message: "Le Chat ID Telegram de la boutique est absent.",
+      source: "Base de données: shop_settings.telegram_chat_id",
+    });
+  }
+  if (destination.kind === "platform" && !resolvePlatformTelegramDestination().chatId) {
+    issues.push({
+      code: "PLATFORM_CHAT_ID_MISSING",
+      message: "La destination Telegram du rapport plateforme est absente.",
+      source: "Render: PLATFORM_TELEGRAM_CHAT_ID, puis TELEGRAM_CHAT_ID",
+    });
+  }
+  return issues;
+}
+
+export function telegramApiFailure(error: unknown): TelegramApiFailure {
+  if (error instanceof TelegramApiError) {
+    return {
+      ok: false,
+      error_code: error.telegramErrorCode,
+      description: error.telegramDescription,
+    };
+  }
+  return {
+    ok: false,
+    error_code: null,
+    description: error instanceof Error ? error.message : "Erreur Telegram inconnue.",
+  };
 }
 
 export type SaleAlert = {
@@ -62,7 +138,13 @@ export function formatSaleAlert(alert: SaleAlert) {
 function getBotToken() {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   if (!token) {
-    throw new TelegramApiError("TELEGRAM_BOT_TOKEN n'est pas configuré sur Render.", 503);
+    throw new TelegramApiError(
+      "TELEGRAM_BOT_TOKEN est absent ou vide.",
+      503,
+      null,
+      null,
+      "TELEGRAM_BOT_TOKEN est absent ou vide dans les variables d’environnement Render.",
+    );
   }
   return token;
 }
@@ -91,7 +173,8 @@ async function callTelegramApi<T>(method: TelegramMethod, body?: Record<string, 
 
   const payload: unknown = await response.json().catch(() => null);
   if (!payload || typeof payload !== "object") {
-    throw new TelegramApiError(`Réponse Telegram invalide (HTTP ${response.status}).`);
+    const description = `Réponse Telegram invalide (HTTP ${response.status}).`;
+    throw new TelegramApiError(description, 502, null, null, description);
   }
 
   const result = payload as {
@@ -104,7 +187,7 @@ async function callTelegramApi<T>(method: TelegramMethod, body?: Record<string, 
   const errorCode = typeof result.error_code === "number" ? result.error_code : null;
   if (!response.ok || result.ok !== true) {
     const description = typeof result.description === "string"
-      ? result.description.slice(0, 300)
+      ? result.description
       : "la requête a été refusée.";
     const parameters = typeof result.parameters === "object" && result.parameters !== null
       ? result.parameters as { retry_after?: unknown }
@@ -119,6 +202,7 @@ async function callTelegramApi<T>(method: TelegramMethod, body?: Record<string, 
       502,
       errorCode,
       retryAfterSeconds,
+      description,
     );
   }
   return result.result as T;
@@ -153,33 +237,36 @@ export async function configureTelegramWebhook(url: string) {
   });
 }
 
-export async function sendTelegramMessage(chatId: string, text: string) {
-  return callTelegramApi("sendMessage", { chat_id: chatId, text });
+export async function sendTelegramMessage(chatId: string, text: string): Promise<TelegramApiSuccess> {
+  const result = await callTelegramApi("sendMessage", { chat_id: chatId, text });
+  return { ok: true as const, result };
 }
 
-export async function drainTelegramOutbox(shopId: string, limit = 10, dedupeKey?: string) {
+export async function drainTelegramOutbox(shopId: string, limit = 10, dedupeKey?: string): Promise<TelegramOutboxDrainResult> {
   await db.delete(notificationOutbox).where(and(
     eq(notificationOutbox.shopId, shopId),
     eq(notificationOutbox.kind, "event_report"),
   ));
-  if (!process.env.TELEGRAM_BOT_TOKEN?.trim()) {
-    console.warn("[telegram] outbox skipped", { shopId, reason: "bot_token_missing" });
-    return;
-  }
-
   const settings = await db.select({ chatId: shopSettings.telegramChatId })
     .from(shopSettings).where(eq(shopSettings.shopId, shopId)).limit(1);
   const chatId = settings[0]?.chatId;
-  if (!chatId) {
-    console.warn("[telegram] outbox skipped", { shopId, reason: "chat_id_missing" });
-    return;
+  const configurationIssues = getTelegramConfigurationIssues({ kind: "shop", chatId });
+  if (configurationIssues.length || !chatId) {
+    const error = configurationIssues.map((issue) => `${issue.code}: ${issue.message} (${issue.source})`).join(" ");
+    const skipped = await db.update(notificationOutbox).set({ lastError: error })
+      .where(and(
+        eq(notificationOutbox.shopId, shopId),
+        eq(notificationOutbox.status, "pending"),
+      )).returning({ id: notificationOutbox.id });
+    console.warn("[telegram] outbox skipped", { shopId, configurationIssues });
+    return { processed: 0, sent: 0, failed: 0, pending: skipped.length, configurationIssues };
   }
 
   await db.update(notificationOutbox).set({ status: "pending" })
     .where(and(
       eq(notificationOutbox.shopId, shopId),
       eq(notificationOutbox.status, "sending"),
-      lte(notificationOutbox.nextAttemptAt, new Date(Date.now() - 15 * 60_000)),
+      lte(notificationOutbox.nextAttemptAt, new Date(Date.now() - 2 * 60_000)),
     ));
 
   const pending = await db.select().from(notificationOutbox)
@@ -192,6 +279,10 @@ export async function drainTelegramOutbox(shopId: string, limit = 10, dedupeKey?
     .orderBy(notificationOutbox.createdAt)
     .limit(limit);
 
+  let processed = 0;
+  let sent = 0;
+  let failed = 0;
+  let retryPending = 0;
   for (const message of pending) {
     const [claimed] = await db.update(notificationOutbox).set({ status: "sending" })
       .where(and(
@@ -202,6 +293,7 @@ export async function drainTelegramOutbox(shopId: string, limit = 10, dedupeKey?
       ))
       .returning({ id: notificationOutbox.id });
     if (!claimed) continue;
+    processed += 1;
 
     try {
       const payload = message.payload as { message?: unknown };
@@ -218,6 +310,7 @@ export async function drainTelegramOutbox(shopId: string, limit = 10, dedupeKey?
         eq(notificationOutbox.shopId, shopId),
         eq(notificationOutbox.status, "sending"),
       ));
+      sent += 1;
       if (message.kind === "daily_report") {
         const reportDate = message.dedupeKey.split(":")[1];
         if (reportDate) {
@@ -235,26 +328,24 @@ export async function drainTelegramOutbox(shopId: string, limit = 10, dedupeKey?
       });
     } catch (error) {
       const attempts = message.attempts + 1;
-      const delayMinutes = Math.min(60, 2 ** Math.min(attempts, 6));
       const errorText = error instanceof Error ? error.message.slice(0, 500) : "Erreur d'envoi inconnue.";
       const errorCode = error instanceof TelegramApiError ? error.telegramErrorCode : null;
       const permanentFailure = errorCode !== null && errorCode >= 400 && errorCode < 500 && errorCode !== 429;
-      const failed = permanentFailure;
       const retryAfterSeconds = error instanceof TelegramApiError ? error.retryAfterSeconds : null;
       const retryDelayMs = retryAfterSeconds === null
-        ? delayMinutes * 60_000
+        ? 4 * 60_000
         : retryAfterSeconds * 1000;
       console.error("[telegram] delivery failed", {
         shopId,
         outboxId: message.id,
         kind: message.kind,
         attempt: attempts,
-        status: failed ? "failed" : "retry_pending",
+        status: permanentFailure ? "failed" : "retry_pending",
         error: errorText,
         retryAfterSeconds,
       });
       await db.update(notificationOutbox).set({
-        status: failed ? "failed" : "pending",
+        status: permanentFailure ? "failed" : "pending",
         attempts,
         nextAttemptAt: new Date(Date.now() + retryDelayMs),
         lastError: errorText,
@@ -263,6 +354,18 @@ export async function drainTelegramOutbox(shopId: string, limit = 10, dedupeKey?
         eq(notificationOutbox.shopId, shopId),
         eq(notificationOutbox.status, "sending"),
       ));
+      if (permanentFailure) {
+        failed += 1;
+      } else {
+        retryPending += 1;
+      }
     }
   }
+  return {
+    processed,
+    sent,
+    failed,
+    pending: retryPending,
+    configurationIssues: [],
+  };
 }

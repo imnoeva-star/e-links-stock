@@ -11,7 +11,14 @@ import {
   shops,
 } from "@/lib/db/schema";
 import { getSubscriptionAccess } from "@/lib/subscriptions";
-import { sendTelegramMessage } from "@/lib/telegram";
+import {
+  getTelegramConfigurationIssues,
+  isTelegramBotConfigured,
+  resolvePlatformTelegramDestination,
+  sendTelegramMessage,
+  telegramApiFailure,
+  TelegramApiError,
+} from "@/lib/telegram";
 
 export type PlatformActivityKind =
   | "logins"
@@ -96,8 +103,8 @@ export async function recordPlatformIncident(route: string, code: string, severi
       },
     }).returning({ id: platformIncidents.id, occurrences: platformIncidents.occurrences });
 
-    const chatId = process.env.PLATFORM_TELEGRAM_CHAT_ID?.trim();
-    if (!chatId || !process.env.TELEGRAM_BOT_TOKEN?.trim()) return;
+    const { chatId } = resolvePlatformTelegramDestination();
+    if (!chatId || !isTelegramBotConfigured()) return;
 
     const [notificationSlot] = await db.update(platformIncidents).set({ lastNotifiedAt: now })
       .where(and(
@@ -306,8 +313,9 @@ export async function getPlatformMonitoringOverview(days = 30) {
         now.getTime() - lastSuccessfulAt.getTime() < 15 * 60_000),
     },
     telegram: {
-      botConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim()),
-      destinationConfigured: Boolean(process.env.PLATFORM_TELEGRAM_CHAT_ID?.trim()),
+      botConfigured: isTelegramBotConfigured(),
+      destinationConfigured: Boolean(resolvePlatformTelegramDestination().chatId),
+      destinationSource: resolvePlatformTelegramDestination().source,
       reportTime: process.env.PLATFORM_REPORT_TIME?.trim() || "20:00",
       timezone: process.env.PLATFORM_REPORT_TIMEZONE?.trim() || "Africa/Kinshasa",
       lastReport: reports[0] ?? null,
@@ -323,8 +331,9 @@ function formatPlatformReport(overview: Awaited<ReturnType<typeof getPlatformMon
   );
   const inactive = overview.inactiveShops.slice(0, 5).map((shop) => `• ${shop.name} — vérifier l’activité et contacter le gérant`);
   const actions = [
-    !overview.telegram.botConfigured || !overview.telegram.destinationConfigured
-      ? "Configurer TELEGRAM_BOT_TOKEN et PLATFORM_TELEGRAM_CHAT_ID dans Render."
+    !overview.telegram.botConfigured ? "TELEGRAM_BOT_TOKEN est absent ou vide dans Render." : null,
+    !overview.telegram.destinationConfigured
+      ? "Configurer PLATFORM_TELEGRAM_CHAT_ID ou la destination de secours TELEGRAM_CHAT_ID dans Render."
       : null,
     metrics.criticalIncidents > 0 ? `Traiter ${metrics.criticalIncidents} incident(s) critique(s) dans le dashboard.` : null,
     metrics.failedShopNotifications > 0 ? `Vérifier ${metrics.failedShopNotifications} notification(s) boutique en échec.` : null,
@@ -357,6 +366,35 @@ function formatPlatformReport(overview: Awaited<ReturnType<typeof getPlatformMon
     : `${Array.from(message).slice(0, 3850).join("")}\n\n… Bilan raccourci. Consultez le dashboard super-admin.`;
 }
 
+export async function sendPlatformDailyReportTest(now = new Date()) {
+  const local = getLocalDateTime(now, process.env.PLATFORM_REPORT_TIMEZONE?.trim() || "Africa/Kinshasa");
+  const destination = resolvePlatformTelegramDestination();
+  const chatId = destination.chatId;
+  const configurationIssues = getTelegramConfigurationIssues({ kind: "platform" });
+  if (configurationIssues.length || !chatId) {
+    return {
+      reportDate: local.date,
+      telegram: {
+        ok: false as const,
+        error_code: null,
+        description: configurationIssues.map((issue) =>
+          `${issue.code}: ${issue.message} Source: ${issue.source}.`,
+        ).join(" ") || "PLATFORM_CHAT_ID_MISSING: destination Telegram absente.",
+      },
+      configurationIssues,
+    };
+  }
+
+  const overview = await getPlatformMonitoringOverview(7);
+  const message = formatPlatformReport(overview, local.date);
+  try {
+    const telegram = await sendTelegramMessage(chatId, message);
+    return { reportDate: local.date, telegram, configurationIssues };
+  } catch (error) {
+    return { reportDate: local.date, telegram: telegramApiFailure(error), configurationIssues };
+  }
+}
+
 function getLocalDateTime(date: Date, timezone: string) {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: timezone,
@@ -381,13 +419,35 @@ export async function processPlatformDailyReport(now = new Date(), force = false
     throw new Error("PLATFORM_REPORT_TIME doit être au format HH:mm.");
   }
   const local = getLocalDateTime(now, timezone);
-  if (!force && local.time < reportTime) return { status: "not_due" as const };
+  const due = force || local.time >= reportTime;
+  console.info("[platform-monitoring] report schedule checked", {
+    timezone,
+    localDate: local.date,
+    localTime: local.time,
+    configuredTime: reportTime,
+    due,
+    force,
+  });
+  if (!due) return { status: "not_due" as const };
 
   const [existing] = await db.select().from(platformDailyReports)
     .where(eq(platformDailyReports.reportDate, local.date)).limit(1);
   if (!force && existing?.deliveryStatus === "sent") return { status: "already_sent" as const };
-  if (!force && existing && existing.nextAttemptAt > now) return { status: "retry_wait" as const };
   if (!force && existing?.attempts >= 8) return { status: "retry_exhausted" as const };
+  if (!force && existing?.deliveryStatus === "failed") return { status: "retry_exhausted" as const };
+  if (!force && existing?.deliveryStatus === "pending" && existing.nextAttemptAt > now) {
+    const claimLeaseMs = 2 * 60_000;
+    if (existing.nextAttemptAt.getTime() <= now.getTime() + claimLeaseMs) {
+      return { status: "retry_wait" as const, reportDate: local.date };
+    }
+    const [resetRetry] = await db.update(platformDailyReports).set({ nextAttemptAt: now })
+      .where(and(
+        eq(platformDailyReports.id, existing.id),
+        eq(platformDailyReports.deliveryStatus, "pending"),
+        eq(platformDailyReports.nextAttemptAt, existing.nextAttemptAt),
+      )).returning({ id: platformDailyReports.id });
+    if (!resetRetry) return { status: "in_progress" as const, reportDate: local.date };
+  }
 
   const overview = await getPlatformMonitoringOverview(7);
   const reportDate = local.date;
@@ -415,7 +475,11 @@ export async function processPlatformDailyReport(now = new Date(), force = false
       },
     }).returning()
     : existing
-      ? [existing]
+      ? await db.update(platformDailyReports).set({ payload })
+        .where(and(
+          eq(platformDailyReports.id, existing.id),
+          eq(platformDailyReports.deliveryStatus, "pending"),
+        )).returning()
       : await db.insert(platformDailyReports).values({
         reportDate,
         payload,
@@ -429,8 +493,36 @@ export async function processPlatformDailyReport(now = new Date(), force = false
     : await db.select().from(platformDailyReports).where(eq(platformDailyReports.reportDate, local.date)).limit(1);
   if (!reportToSend) throw new Error("Le rapport plateforme n’a pas pu être enregistré.");
 
+  const { chatId } = resolvePlatformTelegramDestination();
+  const configurationIssues = getTelegramConfigurationIssues({ kind: "platform" });
+  if (configurationIssues.length || !chatId) {
+    const errorText = configurationIssues.map((issue) =>
+      `${issue.code}: ${issue.message} Source: ${issue.source}.`,
+    ).join(" ") || "PLATFORM_CHAT_ID_MISSING: destination Telegram absente.";
+    await db.update(platformDailyReports).set({
+      deliveryStatus: "pending",
+      deliveryError: errorText,
+      nextAttemptAt: new Date(now.getTime() + 4 * 60_000),
+    }).where(and(
+      eq(platformDailyReports.id, reportToSend.id),
+      eq(platformDailyReports.deliveryStatus, "pending"),
+    ));
+    console.warn("[platform-monitoring] daily report waiting for Telegram configuration", {
+      reportDate: local.date,
+      configurationIssues,
+    });
+    return {
+      status: "retry_pending" as const,
+      reportDate: local.date,
+      attempt: reportToSend.attempts,
+      error: errorText,
+      telegram: { ok: false as const, error_code: null, description: errorText },
+      configurationIssues,
+    };
+  }
+
   const [claimedReport] = await db.update(platformDailyReports).set({
-    nextAttemptAt: new Date(now.getTime() + 10 * 60_000),
+    nextAttemptAt: new Date(now.getTime() + 2 * 60_000),
   }).where(and(
     eq(platformDailyReports.id, reportToSend.id),
     eq(platformDailyReports.deliveryStatus, "pending"),
@@ -438,16 +530,11 @@ export async function processPlatformDailyReport(now = new Date(), force = false
   )).returning({ id: platformDailyReports.id });
   if (!claimedReport) return { status: "in_progress" as const, reportDate };
 
-  const chatId = process.env.PLATFORM_TELEGRAM_CHAT_ID?.trim();
-  const tokenAvailable = Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim());
   const attempt = reportToSend.attempts + 1;
   try {
-    if (!chatId || !tokenAvailable) {
-      throw new Error("Configurer TELEGRAM_BOT_TOKEN et PLATFORM_TELEGRAM_CHAT_ID dans Render.");
-    }
     const message = reportToSend.payload.message;
     if (typeof message !== "string") throw new Error("Le contenu du rapport plateforme est invalide.");
-    await sendTelegramMessage(chatId, message);
+    const telegram = await sendTelegramMessage(chatId, message);
     await db.update(platformDailyReports).set({
       deliveryStatus: "sent",
       deliveryError: null,
@@ -464,19 +551,29 @@ export async function processPlatformDailyReport(now = new Date(), force = false
       set: { lastReportAt: now, updatedAt: now },
     });
     console.info("[platform-monitoring] daily report sent", { reportDate, attempt });
-    return { status: "sent" as const, reportDate, attempt };
+    return { status: "sent" as const, reportDate, attempt, telegram };
   } catch (error) {
     const errorText = error instanceof Error ? error.message.slice(0, 300) : "Erreur d’envoi inconnue.";
-    const delayMinutes = Math.min(60, 2 ** Math.min(attempt, 6));
     const failed = attempt >= 8;
+    const retryAfterSeconds = error instanceof TelegramApiError
+      ? error.retryAfterSeconds
+      : null;
+    const retryDelayMs = retryAfterSeconds === null ? 4 * 60_000 : retryAfterSeconds * 1000;
     await db.update(platformDailyReports).set({
       deliveryStatus: failed ? "failed" : "pending",
       deliveryError: errorText,
       attempts: attempt,
-      nextAttemptAt: new Date(now.getTime() + delayMinutes * 60_000),
+      nextAttemptAt: new Date(now.getTime() + retryDelayMs),
     }).where(eq(platformDailyReports.id, reportToSend.id));
     console.error("[platform-monitoring] daily report delivery failed", { reportDate, attempt, error: errorText });
-    return { status: failed ? "failed" as const : "retry_pending" as const, reportDate, attempt, error: errorText };
+    return {
+      status: failed ? "failed" as const : "retry_pending" as const,
+      reportDate,
+      attempt,
+      error: errorText,
+      telegram: telegramApiFailure(error),
+      configurationIssues,
+    };
   }
 }
 
@@ -486,8 +583,8 @@ export async function notifyPlatformIncidentAction(input: {
   status: "acknowledged" | "resolved";
   actor: string;
 }) {
-  const chatId = process.env.PLATFORM_TELEGRAM_CHAT_ID?.trim();
-  if (!chatId || !process.env.TELEGRAM_BOT_TOKEN?.trim()) return false;
+  const { chatId } = resolvePlatformTelegramDestination();
+  if (!chatId || !isTelegramBotConfigured()) return false;
   const action = input.status === "resolved" ? "résolu" : "acquitté";
   await sendTelegramMessage(
     chatId,

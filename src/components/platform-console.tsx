@@ -95,6 +95,7 @@ type PlatformMonitoring = {
   telegram: {
     botConfigured: boolean;
     destinationConfigured: boolean;
+    destinationSource: "PLATFORM_TELEGRAM_CHAT_ID" | "TELEGRAM_CHAT_ID" | null;
     reportTime: string;
     timezone: string;
     lastReport: null | {
@@ -108,6 +109,13 @@ type PlatformMonitoring = {
   };
 };
 
+class PlatformApiError extends Error {
+  constructor(message: string, readonly responseData: unknown) {
+    super(message);
+    this.name = "PlatformApiError";
+  }
+}
+
 async function platformApi<T>(url: string, method = "GET", body?: unknown): Promise<T> {
   const response = await fetch(url, {
     method,
@@ -117,8 +125,13 @@ async function platformApi<T>(url: string, method = "GET", body?: unknown): Prom
     cache: "no-store",
   });
   const data = await response.json().catch(() => ({})) as T & { error?: string };
-  if (!response.ok) throw new Error(data.error || `Erreur HTTP ${response.status}`);
+  if (!response.ok) throw new PlatformApiError(data.error || `Erreur HTTP ${response.status}`, data);
   return data;
+}
+
+function getTelegramResponse(data: unknown) {
+  if (typeof data === "object" && data !== null && "telegram" in data) return data.telegram;
+  return null;
 }
 
 export function PlatformAdminPortal() {
@@ -309,6 +322,7 @@ export default function PlatformConsole({
   const [workingEmail, setWorkingEmail] = useState<string | null>(null);
   const [workingIncident, setWorkingIncident] = useState<string | null>(null);
   const [sendingReport, setSendingReport] = useState(false);
+  const [telegramTestResponse, setTelegramTestResponse] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
 
   const loadMonitoring = useCallback(async () => {
@@ -355,16 +369,25 @@ export default function PlatformConsole({
   async function sendPlatformReport() {
     setSendingReport(true);
     setNotice(null);
+    setTelegramTestResponse(null);
     try {
       const result = await platformApi<{
-        report: { status: string; error?: string; reportDate?: string };
-      }>("/api/platform/monitoring", "POST", { action: "send_report" });
-      const report = result.report;
-      setNotice(report.status === "sent"
-        ? { text: `Bilan plateforme envoyé sur Telegram (${report.reportDate}).`, error: false }
-        : { text: `Bilan créé, mais l’envoi Telegram est ${report.status}.${report.error ? ` ${report.error}` : ""}`, error: true });
-      await reload();
+        reportDate: string;
+        telegram: { ok: boolean; description?: string };
+      }>("/api/platform/monitoring", "POST", { action: "send_test_report" });
+      setTelegramTestResponse(JSON.stringify(result.telegram, null, 2));
+      setNotice(result.telegram.ok
+        ? { text: `Rapport global test envoyé (${result.reportDate}).`, error: false }
+        : { text: result.telegram.description ?? "Telegram n’a pas confirmé l’envoi.", error: true });
     } catch (error) {
+      const telegramResponse = error instanceof PlatformApiError
+        ? getTelegramResponse(error.responseData)
+        : null;
+      setTelegramTestResponse(JSON.stringify(
+        telegramResponse ?? { ok: false, description: error instanceof Error ? error.message : "Erreur inconnue." },
+        null,
+        2,
+      ));
       setNotice({ text: error instanceof Error ? error.message : "Impossible d’envoyer le bilan plateforme.", error: true });
     } finally {
       setSendingReport(false);
@@ -458,9 +481,9 @@ export default function PlatformConsole({
             <button className="button button-secondary" onClick={() => { setLoading(true); void reload(); }}>Actualiser</button>
             <button
               className="button button-primary"
-              disabled={sendingReport || !monitoring?.telegram.botConfigured || !monitoring.telegram.destinationConfigured}
+              disabled={sendingReport}
               onClick={() => void sendPlatformReport()}
-            >{sendingReport ? "Envoi…" : "Envoyer le bilan Telegram"}</button>
+            >{sendingReport ? "Envoi…" : "Envoyer un rapport global test maintenant"}</button>
           </div>
         </div>
 
@@ -472,21 +495,24 @@ export default function PlatformConsole({
               <span>
                 Bot {monitoring.telegram.botConfigured ? "configuré" : "manquant"} ·
                 {" "}destination {monitoring.telegram.destinationConfigured ? "configurée" : "manquante"} ·
-                {" "}automatique à {monitoring.telegram.reportTime} ({monitoring.telegram.timezone})
+                {" "}source {monitoring.telegram.destinationSource ?? "à configurer"} ·
+                {" "}automatique à {monitoring.telegram.reportTime} ({monitoring.telegram.timezone}), au prochain passage du cron
               </span>
               {monitoring.telegram.lastReport && <small>
                 Dernier bilan du {formatPlatformDate(monitoring.telegram.lastReport.sentAt ?? monitoring.telegram.lastReport.createdAt)}
                 {" "}— {monitoring.telegram.lastReport.deliveryStatus === "sent" ? "envoyé" : monitoring.telegram.lastReport.deliveryStatus === "pending" ? "en attente / nouvelle tentative" : "échec"}
                 {monitoring.telegram.lastReport.deliveryError ? ` · ${monitoring.telegram.lastReport.deliveryError}` : ""}
               </small>}
-              {(!monitoring.telegram.botConfigured || !monitoring.telegram.destinationConfigured) && <small>
-                Configurez TELEGRAM_BOT_TOKEN et PLATFORM_TELEGRAM_CHAT_ID dans les variables d’environnement Render.
+              {!monitoring.telegram.botConfigured && <small>Cause : TELEGRAM_BOT_TOKEN est absent ou vide dans Render.</small>}
+              {!monitoring.telegram.destinationConfigured && <small>
+                Cause : destination absente. La lecture utilise PLATFORM_TELEGRAM_CHAT_ID, puis TELEGRAM_CHAT_ID. Aucun champ de destination plateforme n’est stocké en base.
               </small>}
             </div>
             <span className={`platform-health-badge ${monitoring.telegram.botConfigured && monitoring.telegram.destinationConfigured ? "is-healthy" : "is-warning"}`}>
               {monitoring.telegram.botConfigured && monitoring.telegram.destinationConfigured ? "PRÊT" : "À CONFIGURER"}
             </span>
           </section>
+          {telegramTestResponse && <pre className="telegram-test-response" aria-label="Réponse exacte de l’API Telegram">{telegramTestResponse}</pre>}
 
           <section className="platform-metrics platform-observability-metrics" aria-label="Activité et santé plateforme">
             <div><span>Boutiques actives · 7 j</span><strong>{monitoring.metrics.activeShops}</strong><small>sur {monitoring.metrics.totalShops} au total</small></div>

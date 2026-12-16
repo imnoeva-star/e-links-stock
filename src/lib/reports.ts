@@ -181,4 +181,62 @@ export async function buildDailyShopReport(shopId: string, now = new Date()) {
   return { shop, reportDate, payload };
 }
 
+export function formatDailyShopReport(report: DailyShopReportPayload) {
+  const details = report.salesDetail.length
+    ? report.salesDetail.map((line) => `• ${line.brand} ${line.model} — ${line.category}: ${line.quantity} (${line.amount} ${line.currency})`).join("\n")
+    : "Aucune vente.";
+  const totals = report.currencyTotals.length
+    ? report.currencyTotals.map((item) => `${item.salesTotal} ${item.currency}`).join(" · ")
+    : `${report.salesTotal} ${report.currency}`;
+  const urgent = report.urgentItems.length
+    ? report.urgentItems.map((item) => `• ${item.brand} ${item.model} — ${item.category}: ${item.quantity} restant(s), seuil ${item.threshold}`).join("\n")
+    : "Aucun article sous le seuil.";
+  const stock = report.stock.length
+    ? report.stock.map((item) => `• ${item.brand} ${item.model} — ${item.category}: départ ${item.startOfDay}, ajout +${item.addedToday}, restant ${item.quantity}`).join("\n")
+    : "Aucune fiche active.";
+  const activities = report.stockActivities.length
+    ? report.stockActivities.map((activity) => {
+      const label = activity.type === "restock"
+        ? "Réapprovisionnement"
+        : activity.type === "opening" ? "Stock initial" : "Ajustement";
+      const item = [activity.brand, activity.model].filter(Boolean).join(" ");
+      const detail = item
+        ? `${item}${activity.category ? ` — ${activity.category}` : ""}`
+        : "Article supprimé ou non associé";
+      const delta = activity.quantityDelta > 0 ? `+${activity.quantityDelta}` : String(activity.quantityDelta);
+      return `• ${label} · ${detail} : ${delta} unité(s) (${activity.eventCount} opération(s))`;
+    }).join("\n")
+    : "Aucun mouvement hors ventes.";
+  const lines = [
+    `📊 Rapport E-Links — ${report.reportDate}`,
+    `Ventes : ${report.salesCount} | Total : ${totals}`,
+    "",
+    "Détail des ventes :",
+    details,
+    "",
+    "Autres mouvements de stock :",
+    activities,
+    "",
+    "Stock (départ · ajout · restant) :",
+    stock,
+    "",
+    "Stocks faibles / épuisés :",
+    urgent,
+  ];
+  const reportLines = lines.flatMap((line) => line.split("\n"));
+  const messages: string[] = [];
+  let current = "";
+  for (const line of reportLines) {
+    const next = current ? `${current}\n${line}` : line;
+    if (current && next.length > 3900) {
+      messages.push(current);
+      current = `📊 Rapport E-Links — ${report.reportDate} (suite)\n${line}`;
+    } else {
+      current = next;
+    }
+  }
+  if (current) messages.push(current);
+  return messages;
+}
+
 export { localDateKey, localDayStart };

@@ -132,6 +132,8 @@ export default function StockApp() {
   const [telegramBotLink, setTelegramBotLink] = useState<TelegramBotLink | null>(null);
   const [report, setReport] = useState<Report | null>(null);
   const [reportDelivery, setReportDelivery] = useState<ReportDelivery | null>(null);
+  const [reportTestResponse, setReportTestResponse] = useState<string | null>(null);
+  const [reportTestFailed, setReportTestFailed] = useState(false);
   const [members, setMembers] = useState<Member[]>([]);
   const [filter, setFilter] = useState("");
   const [saleItemId, setSaleItemId] = useState("");
@@ -402,6 +404,46 @@ export default function StockApp() {
     } catch (error) {
       showError(error);
       return false;
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function testShopReport() {
+    setWorking(true);
+    setNotice(null);
+    setReportTestResponse(null);
+    setReportTestFailed(false);
+    try {
+      const response = await fetch("/api/reports/daily/test", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+        cache: "no-store",
+      });
+      const data: unknown = await response.json().catch(() => null);
+      const telegram = typeof data === "object" && data !== null && "telegram" in data
+        ? data.telegram
+        : data;
+      const telegramOk = typeof telegram === "object" && telegram !== null &&
+        "ok" in telegram && telegram.ok === true;
+      setReportTestResponse(JSON.stringify(telegram, null, 2));
+      setReportTestFailed(!response.ok || !telegramOk);
+      setNotice(response.ok && telegramOk
+        ? { text: "Rapport boutique test envoyé sur Telegram.", error: false }
+        : {
+          text: typeof telegram === "object" && telegram !== null && "description" in telegram &&
+            typeof telegram.description === "string"
+            ? telegram.description
+            : `Échec du test du rapport boutique (HTTP ${response.status}).`,
+          error: true,
+        });
+    } catch (error) {
+      const description = error instanceof Error ? error.message : "Connexion au serveur impossible.";
+      setReportTestFailed(true);
+      setReportTestResponse(JSON.stringify({ ok: false, description }, null, 2));
+      setNotice({ text: description, error: true });
     } finally {
       setWorking(false);
     }
@@ -948,7 +990,14 @@ export default function StockApp() {
                   >
                     Tester l’envoi Telegram maintenant
                   </button>
+                  <button type="button" className="button button-secondary" disabled={working} onClick={() => void testShopReport()}>
+                    {working ? "Envoi…" : "Tester le rapport boutique"}
+                  </button>
                 </div>
+                {reportTestResponse && <pre
+                  className={`telegram-test-response${reportTestFailed ? " telegram-test-response-error" : ""}`}
+                  aria-label="Réponse exacte de l’API Telegram"
+                >{reportTestResponse}</pre>}
                 {telegramBotLink && <p className="telegram-status telegram-link-note">
                   Ouvrez <a href={telegramBotLink.link} target="_blank" rel="noopener noreferrer">@{telegramBotLink.botUsername}</a> dans Telegram, puis envoyez /start. Dans un groupe, ajoutez le bot puis envoyez /start@{telegramBotLink.botUsername}. Il vous donnera le Chat ID à enregistrer ci-dessus.
                 </p>}

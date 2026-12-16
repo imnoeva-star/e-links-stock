@@ -4,7 +4,12 @@ import { NextResponse } from "next/server";
 import { getPublicOrigin, handleApiError } from "@/lib/api";
 import { db } from "@/lib/db";
 import { dailyReports, shopSettings, shops } from "@/lib/db/schema";
-import { drainTelegramOutbox } from "@/lib/telegram";
+import {
+  drainTelegramOutbox,
+  getTelegramConfigurationIssues,
+  isTelegramBotConfigured,
+  resolvePlatformTelegramDestination,
+} from "@/lib/telegram";
 import { processPlatformDailyReport, updatePlatformCronHealth } from "@/lib/platform-monitoring";
 
 export const runtime = "nodejs";
@@ -45,13 +50,36 @@ export async function POST(request: Request) {
       shopId: shops.id,
       timezone: shops.timezone,
       reportTime: shopSettings.reportTime,
+      telegramChatId: shopSettings.telegramChatId,
     }).from(shops)
       .innerJoin(shopSettings, eq(shopSettings.shopId, shops.id))
       .where(eq(shops.active, true));
 
     const origin = getPublicOrigin(request);
     let reportsQueued = 0;
+    let reportsDelivered = 0;
+    let reportsDeliveryPending = 0;
+    let reportsDeliveryFailed = 0;
     let reportsFailed = 0;
+    const shopTelegramDiagnostics = shopsToCheck.map((shop) => ({
+      shopId: shop.shopId,
+      destinationConfigured: Boolean(shop.telegramChatId?.trim()),
+      destinationSource: "shop_settings.telegram_chat_id",
+      issues: getTelegramConfigurationIssues({ kind: "shop", chatId: shop.telegramChatId }),
+    }));
+    const platformDestination = resolvePlatformTelegramDestination();
+    const telegramDiagnostics = {
+      botConfigured: isTelegramBotConfigured(),
+      botSource: "Render: TELEGRAM_BOT_TOKEN",
+      shops: shopTelegramDiagnostics,
+      platform: {
+        destinationConfigured: Boolean(platformDestination.chatId),
+        destinationSource: platformDestination.source
+          ?? "Render: PLATFORM_TELEGRAM_CHAT_ID, puis TELEGRAM_CHAT_ID",
+        issues: getTelegramConfigurationIssues({ kind: "platform" }),
+      },
+    };
+    console.info("[cron] Telegram configuration diagnostics", telegramDiagnostics);
     for (const shop of shopsToCheck) {
       try {
         const local = localParts(now, shop.timezone);
@@ -91,16 +119,32 @@ export async function POST(request: Request) {
             const delivery = typeof result === "object" && result !== null && "telegramDelivery" in result
               ? result.telegramDelivery
               : null;
+            const deliveryStatus = typeof delivery === "object" && delivery !== null && "status" in delivery &&
+              typeof delivery.status === "string" ? delivery.status : "unknown";
+            if (deliveryStatus === "sent") reportsDelivered += 1;
+            else if (deliveryStatus === "failed") reportsDeliveryFailed += 1;
+            else reportsDeliveryPending += 1;
             console.info("[cron] scheduled daily report generated", {
               shopId: shop.shopId,
               reportDate: local.date,
-              telegramStatus: typeof delivery === "object" && delivery !== null && "status" in delivery
-                ? delivery.status
-                : "unknown",
+              telegramStatus: deliveryStatus,
+              telegramError: typeof delivery === "object" && delivery !== null && "lastError" in delivery
+                ? delivery.lastError
+                : null,
+              telegramConfigurationIssues: typeof delivery === "object" && delivery !== null && "configurationIssues" in delivery
+                ? delivery.configurationIssues
+                : [],
             });
           }
         }
-        await drainTelegramOutbox(shop.shopId, 20);
+        const outboxResult = await drainTelegramOutbox(shop.shopId, 20);
+        if (outboxResult.configurationIssues.length) {
+          console.warn("[cron] Telegram outbox remains pending due to configuration", {
+            shopId: shop.shopId,
+            configurationIssues: outboxResult.configurationIssues,
+            pending: outboxResult.pending,
+          });
+        }
       } catch (error) {
         console.error("Scheduled shop processing failed", {
           shopId: shop.shopId,
@@ -124,15 +168,23 @@ export async function POST(request: Request) {
     console.info("[cron] processing complete", {
       reportsQueued,
       reportsFailed,
+      reportsDelivered,
+      reportsDeliveryPending,
+      reportsDeliveryFailed,
       shopsChecked: shopsToCheck.length,
+      telegramDiagnostics,
       platformReportStatus: platformReport?.status ?? "failed",
       checkedAt: now.toISOString(),
     });
     return NextResponse.json({
       ok: reportsFailed === 0,
       reportsQueued,
+      reportsDelivered,
+      reportsDeliveryPending,
+      reportsDeliveryFailed,
       reportsFailed,
       shopsChecked: shopsToCheck.length,
+      telegramDiagnostics,
       platformReport,
       checkedAt: now.toISOString(),
     }, { status: reportsFailed === 0 ? 200 : 503 });
