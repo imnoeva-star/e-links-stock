@@ -148,12 +148,14 @@ export default function StockApp() {
   const [saleItemId, setSaleItemId] = useState("");
   const [saleQuantity, setSaleQuantity] = useState("1");
   const [saleFeedback, setSaleFeedback] = useState<SaleFeedback | null>(null);
+  const [clockNow, setClockNow] = useState(() => new Date());
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const [working, setWorking] = useState(false);
   const [resendingSignupCode, setResendingSignupCode] = useState(false);
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [resetPassword, setResetPassword] = useState("");
   const reportRefreshErrorRef = useRef(false);
+  const salesRefreshErrorRef = useRef(false);
 
   const showError = useCallback((error: unknown) => {
     setNotice({ text: error instanceof Error ? error.message : "Une erreur est survenue.", error: true });
@@ -304,6 +306,39 @@ export default function StockApp() {
   }, [page, session, showError]);
 
   useEffect(() => {
+    if (page !== "sales" || !session) return;
+    let active = true;
+    let requestPending = false;
+    const refresh = async () => {
+      if (document.visibilityState !== "visible" || requestPending) return;
+      requestPending = true;
+      setClockNow(new Date());
+      try {
+        const result = await api<{ sales: Sale[] }>("/api/sales");
+        if (active) {
+          setSales(result.sales);
+          salesRefreshErrorRef.current = false;
+        }
+      } catch (error) {
+        if (active && !salesRefreshErrorRef.current) {
+          salesRefreshErrorRef.current = true;
+          showError(error);
+        }
+      } finally {
+        requestPending = false;
+      }
+    };
+    const interval = window.setInterval(() => void refresh(), 30000);
+    document.addEventListener("visibilitychange", refresh);
+    void refresh();
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [page, session, showError]);
+
+  useEffect(() => {
     if (!session) {
       historyKeyRef.current = null;
       return;
@@ -390,7 +425,7 @@ export default function StockApp() {
   const reportStock = Array.isArray(report?.stock) ? report.stock : [];
   const reportUrgentItems = Array.isArray(report?.urgentItems) ? report.urgentItems : [];
   const shopTimezone = settings?.timezone ?? "UTC";
-  const todayKey = dateKeyInZone(new Date(), shopTimezone);
+  const todayKey = dateKeyInZone(clockNow, shopTimezone);
   const todaySales = sales.filter((sale) => dateKeyInZone(new Date(sale.createdAt), shopTimezone) === todayKey);
   async function submit(event: FormEvent<HTMLFormElement>, url: string, method: string, body: unknown, after?: () => void) {
     event.preventDefault();
@@ -864,7 +899,7 @@ export default function StockApp() {
           {page === "sales" && <section className="page-section">
             <PageHeading eyebrow="POINT DE VENTE" title="Nouvelle vente" subtitle="Repérez le type d’article, la marque et le modèle avant de confirmer la quantité." />
             <div className="sale-layout">
-              <div className="panel sale-panel">
+              <div className="panel sale-panel sale-form-panel">
                 <div className="panel-heading"><div><h3>Enregistrer une vente</h3><p>Le stock est vérifié et décrémenté immédiatement.</p></div><span className="panel-symbol">▣</span></div>
                 <form className="form-stack" onSubmit={sellItem}>
                   {saleFeedback && <p className={`sale-feedback sale-feedback-${saleFeedback.status}`} role="status" aria-live="polite">
@@ -933,7 +968,23 @@ export default function StockApp() {
                 </form>
                 <p className="secure-note"><span>✓</span> Vente protégée contre les doublons et les stocks négatifs.</p>
               </div>
-              <div className="panel sale-summary">
+              <section className="panel sale-history-panel" aria-labelledby="daily-sales-heading">
+                <div className="panel-heading">
+                  <div>
+                    <h3 id="daily-sales-heading">Historique des ventes du jour</h3>
+                    <p>{new Intl.DateTimeFormat("fr-FR", { dateStyle: "full", timeZone: shopTimezone }).format(clockNow)} · renouvelé à minuit</p>
+                  </div>
+                  <span className="sale-history-count">{todaySales.length} vente{todaySales.length === 1 ? "" : "s"}</span>
+                </div>
+                <div className="sale-history-totals">
+                  <div><span>Transactions aujourd’hui</span><strong>{todaySales.length}</strong></div>
+                  <div><span>Total par devise</span><strong>{formatCurrencyTotals(todaySales, settings?.pricesEnabled ?? true, settings?.currency ?? "CDF")}</strong></div>
+                </div>
+                {todaySales.length
+                  ? <SalesTable sales={todaySales} pricesEnabled={settings?.pricesEnabled ?? true} />
+                  : <div className="daily-sales-empty"><strong>Aucune vente aujourd’hui</strong><span>Les ventes passées restent conservées dans l’historique et les analyses.</span></div>}
+              </section>
+              <div className="panel sale-summary sale-availability-panel">
                 <p className="eyebrow">DISPONIBILITÉ</p><h3>{activeStock.reduce((sum, item) => sum + item.quantity, 0)} <span>unités</span></h3>
                 <p className="muted">sur {activeStock.length} fiches de stock actives</p>
                 <div className="summary-rule" />
@@ -941,7 +992,6 @@ export default function StockApp() {
                 <div className="summary-stat"><span>Ruptures</span><strong>{activeStock.filter((item) => item.quantity === 0).length} article(s)</strong></div>
               </div>
             </div>
-            <SalesTable sales={sales} pricesEnabled={settings?.pricesEnabled ?? true} />
           </section>}
 
           {page === "stock" && <section className="page-section">
