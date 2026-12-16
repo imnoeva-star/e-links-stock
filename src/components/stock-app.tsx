@@ -23,9 +23,10 @@ type Settings = {
 type TelegramBotLink = { botUsername: string; link: string };
 type ActionNotice = { text: string; error?: boolean };
 type Report = {
-  reportDate: string; currency: string; salesCount: number; salesTotal: string;
+  reportDate: string; generatedAt: string; currency: string; salesCount: number; salesTotal: string;
   currencyTotals?: Array<{ currency: string; salesCount: number; salesTotal: string }>;
   salesDetail: Array<{ category: string; brand: string; model: string; quantity: number; amount: string; currency?: string }>;
+  stockActivities: Array<{ type: "opening" | "restock" | "adjustment"; category: string | null; brand: string | null; model: string | null; quantityDelta: number; eventCount: number }>;
   stock: Array<{ id: string; category: string; brand: string; model: string; quantity: number; threshold: number; startOfDay: number; addedToday: number }>;
   urgentItems: Array<{ category: string; brand: string; model: string; quantity: number; threshold: number }>;
 };
@@ -139,6 +140,8 @@ export default function StockApp() {
   const [working, setWorking] = useState(false);
   const [resendingSignupCode, setResendingSignupCode] = useState(false);
   const [passwordVisible, setPasswordVisible] = useState(false);
+  const [resetPassword, setResetPassword] = useState("");
+  const reportRefreshErrorRef = useRef(false);
 
   const showError = useCallback((error: unknown) => {
     setNotice({ text: error instanceof Error ? error.message : "Une erreur est survenue.", error: true });
@@ -256,6 +259,39 @@ export default function StockApp() {
   }, [session, loadWorkspace]);
 
   useEffect(() => {
+    if (page !== "reports" || !session || session.role !== "admin") return;
+    let active = true;
+    let requestPending = false;
+    const refresh = async () => {
+      if (document.visibilityState !== "visible" || requestPending) return;
+      requestPending = true;
+      try {
+        const result = await api<{ report: Report; telegramDelivery: ReportDelivery | null }>("/api/reports/daily");
+        if (active) {
+          setReport(result.report);
+          setReportDelivery(result.telegramDelivery);
+          reportRefreshErrorRef.current = false;
+        }
+      } catch (error) {
+        if (active && !reportRefreshErrorRef.current) {
+          reportRefreshErrorRef.current = true;
+          showError(error);
+        }
+      } finally {
+        requestPending = false;
+      }
+    };
+    const interval = window.setInterval(() => void refresh(), 15000);
+    document.addEventListener("visibilitychange", refresh);
+    void refresh();
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [page, session, showError]);
+
+  useEffect(() => {
     if (!session) {
       historyKeyRef.current = null;
       return;
@@ -306,7 +342,7 @@ export default function StockApp() {
   }, [activeStock, filter]);
   const groupedSaleItems = useMemo(() => {
     const groups = new Map<string, StockItem[]>();
-    const availableItems = filteredStock.filter((item) => item.quantity > 0).sort((a, b) =>
+    const availableItems = filteredStock.filter((item) => item.quantity > 0 && item.unitPrice !== null).sort((a, b) =>
       a.categoryName.localeCompare(b.categoryName, "fr") ||
       a.brandName.localeCompare(b.brandName, "fr") ||
       a.modelName.localeCompare(b.modelName, "fr"));
@@ -324,6 +360,7 @@ export default function StockApp() {
   const saleQuantityValid = Number.isInteger(saleQuantityValue) &&
     saleQuantityValue > 0 &&
     Boolean(selectedSaleItem) &&
+    selectedSaleItem?.unitPrice !== null &&
     saleQuantityValue <= (selectedSaleItem?.quantity ?? 0);
   const reportSalesDetail = Array.isArray(report?.salesDetail) ? report.salesDetail : [];
   const reportStock = Array.isArray(report?.stock) ? report.stock : [];
@@ -522,8 +559,13 @@ export default function StockApp() {
   }
 
   async function updateStockItem(item: StockItem) {
-    const unitPrice = window.prompt("Prix unitaire (laisser vide pour aucun prix) :", item.unitPrice ?? "");
-    if (unitPrice === null) return;
+    const unitPriceInput = window.prompt("Prix unitaire obligatoire :", item.unitPrice ?? "");
+    if (unitPriceInput === null) return;
+    const unitPrice = Number(unitPriceInput.trim());
+    if (!unitPriceInput.trim() || !Number.isFinite(unitPrice) || unitPrice < 0 || unitPrice > 9999999999) {
+      showError(new Error("Saisissez un prix unitaire valide supérieur ou égal à zéro."));
+      return;
+    }
     const currency = window.prompt("Devise du prix (CDF, USD ou EUR) :", item.currency)?.trim().toUpperCase();
     if (!currency) return;
     if (!CURRENCIES.some((option) => option.value === currency)) {
@@ -535,7 +577,7 @@ export default function StockApp() {
     await runAction(() => api("/api/catalog", "PATCH", {
       kind: "stock",
       id: item.id,
-      unitPrice: unitPrice.trim() === "" ? null : Number(unitPrice),
+      unitPrice,
       currency,
       lowStockThreshold: Number(threshold),
     }), "Fiche de stock mise à jour.");
@@ -746,13 +788,14 @@ export default function StockApp() {
                   </label>
                   {selectedSaleItem && <div className="sale-selected-item">
                     <div><span>Disponible maintenant</span><strong>{selectedSaleItem.quantity} unité(s)</strong></div>
-                    <div><span>Prix unitaire</span><strong>{settings?.pricesEnabled ? money(selectedSaleItem.unitPrice, selectedSaleItem.currency) : "Masqué"}</strong></div>
+                    <div><span>Prix unitaire</span><strong>{money(selectedSaleItem.unitPrice, selectedSaleItem.currency)}</strong></div>
                   </div>}
                   <label>Quantité<input name="quantity" type="number" min="1" max={selectedSaleItem?.quantity} step="1" required value={saleQuantity} onChange={(event) => setSaleQuantity(event.target.value)} aria-invalid={Boolean(selectedSaleItem) && !saleQuantityValid} /></label>
                   {selectedSaleItem && !saleQuantityValid && <p className="field-error" role="status">La quantité doit être comprise entre 1 et {selectedSaleItem.quantity} unité(s).</p>}
-                  {selectedSaleItem && <div className="sale-live-total"><span>Total estimé</span><strong>{settings?.pricesEnabled
-                    ? selectedSaleItem.unitPrice === null ? "Prix non défini" : money(Number(selectedSaleItem.unitPrice) * (Number.isFinite(saleQuantityValue) ? saleQuantityValue : 0), selectedSaleItem.currency)
-                    : "Masqué"}</strong></div>}
+                  {selectedSaleItem && <div className="sale-live-total"><span>Total estimé</span><strong>{money(Number(selectedSaleItem.unitPrice) * (Number.isFinite(saleQuantityValue) ? saleQuantityValue : 0), selectedSaleItem.currency)}</strong></div>}
+                  {activeStock.some((item) => item.unitPrice === null) && <p className="field-error" role="status">
+                    Certains articles actifs sans prix sont exclus des ventes. {session.role === "admin" ? "Attribuez-leur un prix dans le Catalogue." : "Contactez l’Admin pour les corriger."}
+                  </p>}
                   <button className="button button-primary" disabled={working || !saleQuantityValid}>{working ? "Enregistrement…" : "Confirmer la vente"}</button>
                 </form>
                 <p className="secure-note"><span>✓</span> Vente protégée contre les doublons et les stocks négatifs.</p>
@@ -796,23 +839,39 @@ export default function StockApp() {
           </section>}
 
           {page === "reports" && <section className="page-section">
-            <PageHeading eyebrow="ANALYSE" title="Rapports & alertes" subtitle="Récapitulatif quotidien généré automatiquement à l’heure configurée." />
+            <PageHeading eyebrow="ANALYSE" title="Rapports & alertes" subtitle="Les données de cette page s’actualisent automatiquement. Telegram signale chaque vente immédiatement et envoie le rapport global quotidien à l’heure configurée." />
             <div className="report-kpis">
-              <Metric label="Ventes du rapport" value={report?.salesCount ?? 0} detail={report?.reportDate ?? "Aucun rapport généré"} icon="◉" />
-              <Metric label="Montant des ventes" value={formatReportTotals(report, settings?.currency ?? "CDF")} detail="Par devise · journée du rapport" icon="◈" />
+              <Metric label="Ventes aujourd’hui" value={report?.salesCount ?? 0} detail={report?.reportDate ?? "Journée en cours"} icon="◉" />
+              <Metric label="Montant des ventes" value={formatReportTotals(report, settings?.currency ?? "CDF")} detail="Par devise · journée en cours" icon="◈" />
               <Metric label="Alertes de stock" value={report ? reportUrgentItems.length : lowStock.length} detail="Sous le seuil ou épuisés" icon="!" />
             </div>
+            {report && <p className="telegram-status telegram-status-muted">
+              Données actualisées à {new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: shopTimezone }).format(new Date(report.generatedAt))} · Actualisation automatique toutes les 15 secondes.
+            </p>}
             {reportDelivery && <p className={`telegram-status ${reportDelivery.status === "failed" ? "telegram-status-error" : reportDelivery.status === "sent" ? "telegram-status-sent" : "telegram-status-muted"}`}>
               {reportDelivery.status === "sent"
-                ? `Rapport envoyé automatiquement${reportDelivery.sentAt ? ` le ${new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(reportDelivery.sentAt))}` : ""}.`
+                ? `Dernier récapitulatif quotidien envoyé${reportDelivery.sentAt ? ` le ${new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(reportDelivery.sentAt))}` : ""}.`
                 : reportDelivery.status === "failed"
-                  ? `Échec de l’envoi automatique : ${reportDelivery.lastError ?? "consultez les journaux serveur."}`
-                  : "Rapport généré ; envoi Telegram en attente."}
+                  ? `Échec du récapitulatif quotidien : ${reportDelivery.lastError ?? "consultez les journaux serveur."}`
+                  : "Récapitulatif quotidien en attente d’envoi Telegram."}
             </p>}
             {report ? <div className="report-grid">
               <div className="panel"><div className="panel-heading"><div><h3>Détail des ventes</h3><p>Par modèle, accessoire et devise · {report.reportDate}</p></div></div><SalesDetail lines={reportSalesDetail} currency={report.currency} /></div>
               <div className="panel"><div className="panel-heading"><div><h3>Situation des stocks</h3><p>Départ, entrées et disponible actuel</p></div></div>
                 <div className="report-stock-list">{reportStock.map((item, index) => <div className="report-stock-row" key={`${item.id}-${index}`}><div><strong>{item.brand} {item.model}</strong><small>{item.category}</small></div><div className="report-stock-numbers"><span>Départ <b>{item.startOfDay}</b></span><span>Ajout <b>+{item.addedToday}</b></span><span>Actuel <b className={item.quantity <= item.threshold ? "text-warning" : ""}>{item.quantity}</b></span></div></div>)}</div>
+              </div>
+              <div className="panel"><div className="panel-heading"><div><h3>Autres mouvements</h3><p>Réapprovisionnements, stocks initiaux et ajustements</p></div></div>
+                <div className="report-stock-list">{report.stockActivities.length ? report.stockActivities.map((activity, index) => {
+                  const label = activity.type === "restock"
+                    ? "Réapprovisionnement"
+                    : activity.type === "opening" ? "Stock initial" : "Ajustement";
+                  const itemName = [activity.brand, activity.model].filter(Boolean).join(" ");
+                  const delta = activity.quantityDelta > 0 ? `+${activity.quantityDelta}` : String(activity.quantityDelta);
+                  return <div className="report-stock-row" key={`${activity.type}-${itemName}-${activity.category}-${index}`}>
+                    <div><strong>{label}</strong><small>{itemName || "Article non associé"}{activity.category ? ` · ${activity.category}` : ""} · {activity.eventCount} opération(s)</small></div>
+                    <b>{delta} unité(s)</b>
+                  </div>;
+                }) : <p className="field-hint">Aucun autre mouvement aujourd’hui.</p>}</div>
               </div>
             </div> : <div className="empty-panel"><span className="empty-icon">▤</span><h3>En attente du rapport automatique</h3><p>Aucun rapport n’a encore été enregistré. La génération est prévue chaque jour à {settings?.reportTime ?? "l’heure configurée"} ({settings?.timezone ?? "fuseau horaire de la boutique"}). Le résultat apparaîtra ici après le prochain passage de l’ordonnanceur.</p></div>}
           </section>}
@@ -824,7 +883,7 @@ export default function StockApp() {
           />}
 
           {page === "settings" && <section className="page-section">
-            <PageHeading eyebrow="ADMINISTRATION" title="Paramètres de la boutique" subtitle="Configurez les prix, le rapport quotidien et votre connexion Telegram." />
+            <PageHeading eyebrow="ADMINISTRATION" title="Paramètres de la boutique" subtitle="Configurez la devise, l’horaire du rapport global quotidien et votre connexion Telegram." />
             {session.role === "admin" && settings && <div className="settings-grid">
               <div className="panel"><div className="panel-heading"><div><h3>Préférences de la boutique</h3><p>Les paramètres s'appliquent uniquement à cette boutique.</p></div></div>
                 <form id="shop-settings-form" className="form-stack" onSubmit={(event) => submit(event, "/api/settings", "PATCH", readSettings(event))}>
@@ -832,7 +891,7 @@ export default function StockApp() {
                   <p className="field-hint">Changer ce réglage ne modifie pas les devises des articles ou ventes déjà enregistrés.</p>
                   <label>Fuseau horaire<input name="timezone" defaultValue={settings.timezone} required /></label>
                   <div className="report-time-field" role="group" aria-label="Heure d'envoi du rapport">
-                    <span>Heure d'envoi du rapport</span>
+                    <span>Heure d'envoi du rapport global quotidien</span>
                     <div className="report-time-selects">
                       <select name="reportHour" aria-label="Heure" defaultValue={settings.reportTime.slice(0, 2)} required>
                         {Array.from({ length: 24 }, (_, hour) => {
@@ -849,7 +908,8 @@ export default function StockApp() {
                       </select>
                     </div>
                   </div>
-                  <label className="toggle-row"><span><strong>Afficher et enregistrer les prix</strong><small>Désactivez si la boutique ne suit pas les montants.</small></span><input name="pricesEnabled" type="checkbox" defaultChecked={settings.pricesEnabled} /></label>
+                  <p className="field-hint">Le rapport global comprend ventes, mouvements de stock, niveaux restants et alertes. L’ordonnanceur vérifie l’heure toutes les cinq minutes et l’envoie à son premier passage après l’heure choisie.</p>
+                  <p className="field-hint">Un prix unitaire est obligatoire pour créer une fiche de stock, la réapprovisionner et enregistrer ses ventes.</p>
                   <label>Chat ID Telegram<input name="telegramChatId" defaultValue={settings.telegramChatId ?? ""} placeholder="Ex. -1001234567890" /></label>
                 </form>
                 <p className="secure-note"><span>i</span> Le jeton du bot est conservé côté serveur dans TELEGRAM_BOT_TOKEN.</p>
@@ -916,6 +976,29 @@ export default function StockApp() {
                   </>}
                 </div>)}</div>
               </div>
+              <div className="panel reset-panel"><div className="panel-heading"><div><h3>Réinitialiser les données de la boutique</h3><p>Efface l’historique des ventes, mouvements, rapports et notifications.</p></div></div>
+                <p className="reset-warning">Cette action est irréversible. Elle conserve les quantités actuelles en stock, le catalogue, les comptes et les paramètres Telegram. Les statistiques techniques globales du Super Admin ne sont pas modifiées.</p>
+                <form className="form-stack compact-form" onSubmit={async (event) => {
+                  event.preventDefault();
+                  const completed = await runAction(
+                    () => api("/api/settings/reset", "POST", { password: resetPassword }),
+                    "Historique et rapports réinitialisés. Les quantités en stock sont inchangées.",
+                  );
+                  if (completed) setResetPassword("");
+                }}>
+                  <label>Mot de passe actuel de votre compte Admin
+                    <input
+                      type="password"
+                      autoComplete="current-password"
+                      value={resetPassword}
+                      onChange={(event) => setResetPassword(event.target.value)}
+                      required
+                      maxLength={128}
+                    />
+                  </label>
+                  <button className="button button-danger" disabled={working || !resetPassword}>Confirmer la réinitialisation</button>
+                </form>
+              </div>
             </div>}
           </section>}
           <footer className="page-footer"><span>© {new Date().getFullYear()} E-Links Gestion de stock</span><span>Indépendant · Multi-boutiques · {settings?.name ?? "E-Links"}</span></footer>
@@ -947,7 +1030,7 @@ function readSettings(event: FormEvent<HTMLFormElement>) {
     currency: form.get("currency"),
     timezone: form.get("timezone"),
     reportTime,
-    pricesEnabled: form.get("pricesEnabled") === "on",
+    pricesEnabled: true,
     telegramChatId: form.get("telegramChatId"),
   };
 }
@@ -1101,7 +1184,7 @@ function StockTable({ stock, pricesEnabled, isAdmin, onRestock, onEdit, onDelete
 }) {
   return <div className="panel stock-panel">
     <div className="table-scroll stock-desktop"><table className="data-table"><thead><tr><th>Modèle</th><th>Accessoire</th><th>Prix unitaire</th><th>Seuil</th><th>Disponible</th><th>État</th>{isAdmin && <th className="align-right">Actions</th>}</tr></thead><tbody>
-    {stock.map((item) => <tr key={item.id}><td><div className="model-cell"><span className="model-glyph">{item.brandName.slice(0, 1)}</span><span><strong>{item.brandName} {item.modelName}</strong><small>Réf. {item.id.slice(0, 7).toUpperCase()}</small></span></div></td><td>{item.categoryName}</td><td>{pricesEnabled ? money(item.unitPrice, item.currency) : "Désactivé"}</td><td>{item.lowStockThreshold}</td><td><strong className={item.quantity <= item.lowStockThreshold ? "text-warning" : ""}>{item.quantity} u.</strong></td><td><span className={`status-pill ${item.quantity === 0 ? "status-empty" : item.quantity <= item.lowStockThreshold ? "status-low" : "status-ok"}`}><i />{item.quantity === 0 ? "Épuisé" : item.quantity <= item.lowStockThreshold ? "Stock bas" : "Disponible"}</span></td>{isAdmin && <td className="align-right action-cell"><button className="small-action" onClick={() => onEdit(item)}>Modifier</button><button className="small-action" onClick={() => onRestock(item)}>＋ Entrée</button><button className="small-action small-action-danger" onClick={() => onDelete(item)}>Supprimer</button></td>}</tr>)}
+    {stock.map((item) => <tr key={item.id}><td><div className="model-cell"><span className="model-glyph">{item.brandName.slice(0, 1)}</span><span><strong>{item.brandName} {item.modelName}</strong><small>Réf. {item.id.slice(0, 7).toUpperCase()}</small></span></div></td><td>{item.categoryName}</td><td>{item.unitPrice === null ? "Prix requis" : money(item.unitPrice, item.currency)}</td><td>{item.lowStockThreshold}</td><td><strong className={item.quantity <= item.lowStockThreshold ? "text-warning" : ""}>{item.quantity} u.</strong></td><td><span className={`status-pill ${item.quantity === 0 ? "status-empty" : item.quantity <= item.lowStockThreshold ? "status-low" : "status-ok"}`}><i />{item.quantity === 0 ? "Épuisé" : item.quantity <= item.lowStockThreshold ? "Stock bas" : "Disponible"}</span></td>{isAdmin && <td className="align-right action-cell"><button className="small-action" onClick={() => onEdit(item)}>Modifier</button><button className="small-action" onClick={() => onRestock(item)}>＋ Entrée</button><button className="small-action small-action-danger" onClick={() => onDelete(item)}>Supprimer</button></td>}</tr>)}
     </tbody></table></div>
     <div className="stock-mobile-list">{stock.map((item) => <article className="stock-card" key={item.id}>
       <div className="stock-card-heading"><div className="model-cell"><span className="model-glyph">{item.brandName.slice(0, 1)}</span><span><strong>{item.brandName} {item.modelName}</strong><small>{item.categoryName}</small></span></div>
@@ -1109,7 +1192,7 @@ function StockTable({ stock, pricesEnabled, isAdmin, onRestock, onEdit, onDelete
       </div>
       <div className="stock-card-details">
         <span>Disponible<strong className={item.quantity <= item.lowStockThreshold ? "text-warning" : ""}>{item.quantity} u.</strong></span>
-        <span>Prix unitaire<strong>{pricesEnabled ? money(item.unitPrice, item.currency) : "Désactivé"}</strong></span>
+        <span>Prix unitaire<strong>{item.unitPrice === null ? "Prix requis" : money(item.unitPrice, item.currency)}</strong></span>
         <span>Seuil bas<strong>{item.lowStockThreshold} u.</strong></span>
       </div>
       {isAdmin && <div className="stock-card-actions">
@@ -1158,7 +1241,7 @@ function CatalogManager({ catalog, working, submit, toggle, deleteItem, rename, 
         const priceValue = String(data.get("unitPrice") ?? "").trim();
         void submit(event, "/api/catalog", "POST", {
           kind: "stock", categoryId: data.get("categoryId"), modelId: data.get("modelId"),
-          quantity: Number(data.get("quantity")), unitPrice: priceValue === "" ? null : Number(priceValue),
+          quantity: Number(data.get("quantity")), unitPrice: Number(priceValue),
           currency: data.get("currency"),
           lowStockThreshold: Number(data.get("threshold")),
         }, () => form.reset());
@@ -1167,12 +1250,12 @@ function CatalogManager({ catalog, working, submit, toggle, deleteItem, rename, 
         <select name="modelId" required defaultValue=""><option value="" disabled>Marque et modèle</option>{activeModels.map((item) => <option key={item.id} value={item.id}>{item.brandName} {item.name}</option>)}</select>
         <div className="form-row"><label>Quantité initiale<input name="quantity" type="number" min="0" step="1" defaultValue="0" required /></label><label>Seuil bas<input name="threshold" type="number" min="0" step="1" defaultValue="0" required /></label></div>
         <div className="form-row">
-          <label>Prix unitaire<input name="unitPrice" type="number" min="0" step="0.01" placeholder="Facultatif" /></label>
+          <label>Prix unitaire<input name="unitPrice" type="number" min="0" max="9999999999" step="0.01" placeholder="Obligatoire" required /></label>
           <label>Devise<select name="currency" defaultValue={currency} required>{CURRENCIES.map((option) => <option key={option.value} value={option.value}>{option.value}</option>)}</select></label>
         </div>
         <button className="button button-secondary" disabled={working}>Créer la fiche de stock</button>
       </form>
-      <div className="catalog-stock-list">{catalog.stock.map((item) => <div className={`catalog-stock-row ${item.active ? "" : "is-inactive"}`} key={item.id}><span><strong>{item.brandName} {item.modelName}</strong><small>{item.categoryName} · {item.quantity} unité(s) · {money(item.unitPrice, item.currency)} · alerte à {item.lowStockThreshold}</small></span><button className="mini-icon-button" title="Modifier prix, devise et seuil" onClick={() => void editStock(item)}>✎</button><button className="mini-icon-button" title={item.active ? "Désactiver" : "Réactiver"} onClick={() => void toggle("stock", item)}>{item.active ? "−" : "+"}</button><button className="mini-icon-button delete-icon" title="Supprimer la fiche; conserver ventes et mouvements" onClick={() => void deleteItem("stock", { id: item.id, name: `${item.brandName} ${item.modelName} · ${item.categoryName}` })}>×</button></div>)}</div>
+      <div className="catalog-stock-list">{catalog.stock.map((item) => <div className={`catalog-stock-row ${item.active ? "" : "is-inactive"}`} key={item.id}><span><strong>{item.brandName} {item.modelName}</strong><small>{item.categoryName} · {item.quantity} unité(s) · {item.unitPrice === null ? "Prix requis" : money(item.unitPrice, item.currency)} · alerte à {item.lowStockThreshold}</small></span><button className="mini-icon-button" title="Modifier prix, devise et seuil" onClick={() => void editStock(item)}>✎</button><button className="mini-icon-button" title={item.active ? "Désactiver" : "Réactiver"} onClick={() => void toggle("stock", item)}>{item.active ? "−" : "+"}</button><button className="mini-icon-button delete-icon" title="Supprimer la fiche; conserver ventes et mouvements" onClick={() => void deleteItem("stock", { id: item.id, name: `${item.brandName} ${item.modelName} · ${item.categoryName}` })}>×</button></div>)}</div>
     </CatalogCard>
   </div>;
 }

@@ -119,7 +119,7 @@ export async function POST(request: Request) {
         categoryId: input.categoryId,
         modelId: input.modelId,
         quantity: input.quantity,
-        unitPrice: input.unitPrice == null ? null : String(input.unitPrice),
+        unitPrice: String(input.unitPrice),
         currency: input.currency,
         lowStockThreshold: input.lowStockThreshold,
       }).returning();
@@ -184,11 +184,16 @@ export async function PATCH(request: Request) {
       const [current] = await db.select({
         categoryId: stockItems.categoryId,
         modelId: stockItems.modelId,
+        unitPrice: stockItems.unitPrice,
+        active: stockItems.active,
       }).from(stockItems).where(and(
         eq(stockItems.id, input.id),
         eq(stockItems.shopId, scope),
       )).limit(1);
       if (!current) return NextResponse.json({ error: "Élément introuvable dans cette boutique." }, { status: 404 });
+      if (current.unitPrice === null && input.unitPrice === undefined && (input.active ?? current.active)) {
+        return NextResponse.json({ error: "Attribuez un prix unitaire avant d’enregistrer une fiche de stock active." }, { status: 422 });
+      }
       const nextCategoryId = input.categoryId ?? current.categoryId;
       const nextModelId = input.modelId ?? current.modelId;
       const [category, model] = await Promise.all([
@@ -207,7 +212,7 @@ export async function PATCH(request: Request) {
       const [row] = await db.update(stockItems).set({
         categoryId: nextCategoryId,
         modelId: nextModelId,
-        ...(input.unitPrice !== undefined ? { unitPrice: input.unitPrice === null ? null : String(input.unitPrice) } : {}),
+        ...(input.unitPrice !== undefined ? { unitPrice: String(input.unitPrice) } : {}),
         ...(input.currency !== undefined ? { currency: input.currency } : {}),
         ...(input.lowStockThreshold !== undefined ? { lowStockThreshold: input.lowStockThreshold } : {}),
         ...(input.active !== undefined ? { active: input.active } : {}),

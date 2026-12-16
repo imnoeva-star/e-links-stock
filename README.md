@@ -23,6 +23,8 @@ Si un code n’arrive pas, vérifiez dans Resend l’événement associé à l�
 
 Dans **Catalogue**, supprimer une fiche de stock retire uniquement cette fiche. Les ventes enregistrées et les mouvements correspondants restent dans l’historique, détachés de la fiche supprimée. Pour simplement masquer un article tout en gardant sa fiche, utilisez plutôt l’action de désactivation. Cette option nécessite la migration `0008_vengeful_ma_gnuci` avant le déploiement.
 
+Le prix unitaire est obligatoire pour créer ou réapprovisionner une fiche, et une vente est refusée si son prix est absent. Les anciennes fiches sans prix restent visibles dans le catalogue comme « Prix requis » et doivent être corrigées par un Admin avant de pouvoir être vendues ou réapprovisionnées.
+
 ## Console plateforme
 
 Créez et confirmez d’abord le compte opérateur, puis ajoutez son adresse e-mail à `PLATFORM_ADMIN_EMAILS` (adresses séparées par des virgules) dans l’environnement serveur. L’opérateur ouvre ensuite `/platform-admin`, une page distincte de la connexion boutique. Il utilise l’adresse autorisée et le mot de passe habituel de son compte E-Links : aucun mot de passe super-admin séparé n’est configuré. Cette session est séparée des sessions boutique. La console présente les propriétaires, abonnements et indicateurs d’usage agrégés par boutique ; elle n’expose pas les lignes de vente ni les fiches de stock. Les indicateurs d’activité sont collectés à partir du déploiement de cette version et ne reconstruisent pas l’historique antérieur. Les abonnements sont gérés manuellement ; l’accès reste ouvert jusqu’à 7 jours après l’échéance, sauf suspension manuelle.
@@ -32,6 +34,10 @@ Avant le déploiement de cette version, appliquez les migrations manquantes jusq
 ## Tâches planifiées
 
 Le workflow GitHub Actions `.github/workflows/daily-reports.yml` appelle `POST /api/cron` toutes les cinq minutes sur `https://e-links-stock.onrender.com`, avec des tentatives supplémentaires en cas d’erreur réseau ou de démarrage lent de Render. Dans **GitHub → Settings → Secrets and variables → Actions**, créer le secret `CRON_SECRET` avec la même valeur que la variable `CRON_SECRET` du service Render. Sans ce secret, les exécutions planifiées échouent avant d’appeler l’application. Le service vérifie l’heure locale configurée par boutique, génère les rapports quotidiens une seule fois et traite les notifications en attente.
+
+La page **Rapports & alertes** calcule l’état actuel de la journée à chaque lecture et s’actualise toutes les 15 secondes lorsqu’elle est ouverte. Telegram envoie une alerte immédiate pour chaque vente, avec un signal supplémentaire si le stock atteint ou passe sous le seuil. Le rapport global détaillé (ventes, réapprovisionnements et autres mouvements, stock restant et alertes) est envoyé uniquement à l’heure quotidienne configurée.
+
+Dans **Paramètres**, un Admin peut réinitialiser l’historique de sa boutique en confirmant avec le mot de passe actuel de son compte. Cette action efface ventes, mouvements, rapports et notifications, mais conserve les quantités actuelles, le catalogue, les comptes et les paramètres. Les statistiques techniques globales du Super Admin restent intactes.
 
 Le rapport super-admin utilise le même bot E-Links et la destination `PLATFORM_TELEGRAM_CHAT_ID` (configurée dans Render, jamais affichée dans le dashboard). `PLATFORM_REPORT_TIME` et `PLATFORM_REPORT_TIMEZONE` définissent l’envoi automatique quotidien ; par défaut `20:00` dans `Africa/Kinshasa`. Les incidents serveur sont regroupés par code et route et alertés au plus une fois toutes les 30 minutes. Depuis `/platform-admin`, l’opérateur peut analyser l’activité sur 7/30/90 jours, acquitter ou résoudre les incidents (avec notification Telegram) et déclencher un bilan à la demande. Les échecs d’envoi du rapport automatique sont retentés par l’ordonnanceur.
 
@@ -46,7 +52,7 @@ Render est connecté à un autre compte GitHub dans l’espace actuel. Pour dép
 - Les boutiques sont isolées côté serveur à partir de l’adhésion de la session ; un `shop_id` fourni par le navigateur ne détermine jamais l’accès.
 - Les relations entre catalogue, stocks, ventes et mouvements sont protégées par des clés étrangères composées incluant la boutique.
 - Une vente et son mouvement de stock sont validés dans une transaction. Une mise à jour conditionnelle empêche les quantités négatives ; une clé d’idempotence et une contrainte unique empêchent la double vente.
-- Les événements Telegram sont conservés dans une outbox transactionnelle. Une alerte de vente est envoyée avant les autres éléments en attente; les erreurs temporaires sont retentées avec le délai Telegram lorsqu’il est fourni, tandis que les refus permanents restent visibles et peuvent être réessayés après correction des paramètres.
+- Les messages Telegram sont conservés dans une outbox transactionnelle. Les alertes de vente et les rapports quotidiens sont retentés en cas d’erreur temporaire; les refus permanents restent visibles et peuvent être réessayés après correction des paramètres.
 - Le cache PWA ne contient ni données de boutique ni réponses API. Les ventes et approvisionnements nécessitent une connexion.
 
 ## Validation

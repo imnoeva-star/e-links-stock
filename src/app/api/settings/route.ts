@@ -5,7 +5,6 @@ import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { notificationOutbox, shopSettings, shops } from "@/lib/db/schema";
 import { recordPlatformActivity } from "@/lib/platform-monitoring";
-import { drainTelegramOutbox } from "@/lib/telegram";
 import { settingsSchema } from "@/lib/validation";
 
 export const runtime = "nodejs";
@@ -18,7 +17,6 @@ export async function GET(request: Request) {
       name: shops.name,
       currency: shops.currency,
       timezone: shops.timezone,
-      pricesEnabled: shopSettings.pricesEnabled,
       telegramChatId: shopSettings.telegramChatId,
       reportTime: shopSettings.reportTime,
     }).from(shops)
@@ -27,7 +25,7 @@ export async function GET(request: Request) {
       .limit(1);
     if (session.role !== "admin") {
       return NextResponse.json({
-        settings: shop ? { ...shop, telegramChatId: null, reportTime: "20:00" } : null,
+        settings: shop ? { ...shop, pricesEnabled: true, telegramChatId: null, reportTime: "20:00" } : null,
         telegramDelivery: null,
         telegramConfiguration: null,
       });
@@ -43,7 +41,7 @@ export async function GET(request: Request) {
       .orderBy(desc(notificationOutbox.createdAt))
       .limit(1);
     return NextResponse.json({
-      settings: shop,
+      settings: shop ? { ...shop, pricesEnabled: true } : null,
       telegramDelivery: delivery ?? null,
       telegramConfiguration: {
         botConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim()),
@@ -77,7 +75,7 @@ export async function PATCH(request: Request) {
         timezone: input.timezone,
       }).where(eq(shops.id, session.shopId));
       await tx.update(shopSettings).set({
-        pricesEnabled: input.pricesEnabled,
+        pricesEnabled: true,
         telegramChatId: input.telegramChatId || null,
         reportTime: input.reportTime,
         updatedAt: new Date(),
@@ -92,14 +90,6 @@ export async function PATCH(request: Request) {
         eq(notificationOutbox.status, "failed"),
       ));
     });
-    try {
-      await drainTelegramOutbox(session.shopId, 5);
-    } catch (error) {
-      console.error("[telegram] outbox drain after settings update failed", {
-        shopId: session.shopId,
-        error: error instanceof Error ? error.message : "Erreur inconnue.",
-      });
-    }
     await recordPlatformActivity(session.shopId, "adminActions");
     return NextResponse.json({ ok: true });
   } catch (error) {

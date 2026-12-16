@@ -10,7 +10,6 @@ import {
   notificationOutbox,
   saleLines,
   sales,
-  shopSettings,
   stockItems,
   stockMovements,
   users,
@@ -20,6 +19,27 @@ import { drainTelegramOutbox, formatSaleAlert } from "@/lib/telegram";
 import { recordPlatformActivity } from "@/lib/platform-monitoring";
 
 export const runtime = "nodejs";
+
+async function drainSaleNotifications(shopId: string, saleId: string) {
+  const dedupeKey = `sale:${saleId}`;
+  try {
+    const [notification] = await db.select({ id: notificationOutbox.id })
+      .from(notificationOutbox)
+      .where(and(
+        eq(notificationOutbox.shopId, shopId),
+        eq(notificationOutbox.dedupeKey, dedupeKey),
+      )).limit(1);
+    if (!notification) return;
+    await drainTelegramOutbox(shopId, 1, dedupeKey);
+  } catch (error) {
+    console.error("[sales] could not deliver sale notification", {
+      shopId,
+      saleId,
+      dedupeKey,
+      error: error instanceof Error ? error.message : "Erreur inconnue.",
+    });
+  }
+}
 
 function isValidDateParameter(value: string | null) {
   if (value === null) return true;
@@ -93,23 +113,9 @@ export async function POST(request: Request) {
     const [existing] = await db.select({ id: sales.id }).from(sales)
       .where(and(eq(sales.shopId, session.shopId), eq(sales.idempotencyKey, idempotencyKey))).limit(1);
     if (existing) {
-      try {
-        await drainTelegramOutbox(session.shopId, 1, `sale:${existing.id}`);
-      } catch (error) {
-        console.error("[sales] could not deliver existing sale notification", {
-          shopId: session.shopId,
-          saleId: existing.id,
-          error: error instanceof Error ? error.message : "Erreur inconnue.",
-        });
-      }
+      await drainSaleNotifications(session.shopId, existing.id);
       return NextResponse.json({ saleId: existing.id, duplicate: true });
     }
-
-    const [settings] = await db.select({
-      pricesEnabled: shopSettings.pricesEnabled,
-    }).from(shopSettings)
-      .where(eq(shopSettings.shopId, session.shopId)).limit(1);
-    if (!settings) return NextResponse.json({ error: "Paramètres de boutique introuvables." }, { status: 409 });
 
     const saleData = await db.transaction(async (tx) => {
       const [item] = await tx.select({
@@ -137,6 +143,7 @@ export async function POST(request: Request) {
         .for("update")
         .limit(1);
       if (!item) throw new Error("Article introuvable ou inactif dans cette boutique.");
+      if (item.unitPrice === null) throw new Error("Prix unitaire manquant : attribuez un prix avant d’enregistrer la vente.");
       if (item.quantity < quantity) throw new Error(`Stock insuffisant : ${item.quantity} disponible(s).`);
 
       const [updatedStock] = await tx.update(stockItems).set({
@@ -149,15 +156,13 @@ export async function POST(request: Request) {
       )).returning({ quantity: stockItems.quantity });
       if (!updatedStock) throw new Error("Stock insuffisant : la quantité a changé, actualisez la page.");
 
-      const priced = settings.pricesEnabled && item.unitPrice !== null;
-      const unitPrice = priced ? item.unitPrice : null;
-      const lineCents = priced ? Math.round(Number(item.unitPrice) * 100) * quantity : null;
-      const lineTotal = lineCents === null ? null : (lineCents / 100).toFixed(2);
+      const lineCents = Math.round(Number(item.unitPrice) * 100) * quantity;
+      const lineTotal = (lineCents / 100).toFixed(2);
       const [sale] = await tx.insert(sales).values({
         shopId: session.shopId,
         sellerId: session.userId,
         idempotencyKey,
-        totalAmount: lineTotal ?? "0",
+        totalAmount: lineTotal,
         currency: item.currency,
       }).returning({ id: sales.id, createdAt: sales.createdAt });
       const [line] = await tx.insert(saleLines).values({
@@ -168,7 +173,7 @@ export async function POST(request: Request) {
         brandName: item.brandName,
         modelName: item.modelName,
         quantity,
-        unitPrice,
+        unitPrice: item.unitPrice,
         lineTotal,
         currency: item.currency,
       }).returning({ id: saleLines.id });
@@ -207,15 +212,7 @@ export async function POST(request: Request) {
       };
     });
 
-    try {
-      await drainTelegramOutbox(session.shopId, 1, `sale:${saleData.id}`);
-    } catch (error) {
-      console.error("[sales] could not deliver sale notification", {
-        shopId: session.shopId,
-        saleId: saleData.id,
-        error: error instanceof Error ? error.message : "Erreur inconnue.",
-      });
-    }
+    await drainSaleNotifications(session.shopId, saleData.id);
     try {
       await recordPlatformActivity(session.shopId, "sales");
     } catch (error) {
@@ -227,7 +224,11 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ saleId: saleData.id, stockRemaining: saleData.remaining }, { status: 201 });
   } catch (error) {
-    if (error instanceof Error && (error.message.startsWith("Stock insuffisant") || error.message.startsWith("Article introuvable"))) {
+    if (error instanceof Error && (
+      error.message.startsWith("Stock insuffisant") ||
+      error.message.startsWith("Article introuvable") ||
+      error.message.startsWith("Prix unitaire manquant")
+    )) {
       return NextResponse.json({ error: error.message }, { status: 409 });
     }
     if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {

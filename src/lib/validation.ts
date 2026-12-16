@@ -4,10 +4,7 @@ const uuid = z.string().uuid();
 const password = z.string().min(10).max(128);
 const name = z.string().trim().min(1).max(120);
 const currency = z.string().trim().transform((value) => value.toUpperCase()).pipe(z.enum(["USD", "CDF", "EUR"]));
-const optionalPrice = z.union([
-  z.number().finite().min(0).max(9999999999),
-  z.null(),
-]).optional();
+const definedPrice = z.number().finite().min(0).max(9999999999);
 
 export const setupSchema = z.object({
   shopName: name,
@@ -65,7 +62,7 @@ export const catalogCreateSchema = z.discriminatedUnion("kind", [
     categoryId: uuid,
     modelId: uuid,
     quantity: z.number().int().min(0).max(10000000).default(0),
-    unitPrice: optionalPrice,
+    unitPrice: definedPrice,
     currency,
     lowStockThreshold: z.number().int().min(0).max(10000000).default(0),
   }),
@@ -80,7 +77,7 @@ export const catalogUpdateSchema = z.discriminatedUnion("kind", [
     id: uuid,
     categoryId: uuid.optional(),
     modelId: uuid.optional(),
-    unitPrice: optionalPrice,
+    unitPrice: definedPrice.optional(),
     currency: currency.optional(),
     lowStockThreshold: z.number().int().min(0).max(10000000).optional(),
     active: z.boolean().optional(),
@@ -106,7 +103,7 @@ export const restockSchema = z.object({
 });
 
 export const settingsSchema = z.object({
-  pricesEnabled: z.boolean(),
+  pricesEnabled: z.literal(true),
   telegramChatId: z.union([
     z.string().trim().regex(/^(?:-?\d{5,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$/),
     z.literal(""),
@@ -114,6 +111,10 @@ export const settingsSchema = z.object({
   reportTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
   timezone: z.string().trim().min(1).max(80),
   currency,
+});
+
+export const historyResetSchema = z.object({
+  password: z.string().min(1).max(128),
 });
 
 export const memberCreateSchema = z.object({

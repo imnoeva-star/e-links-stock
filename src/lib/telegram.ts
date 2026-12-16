@@ -158,6 +158,10 @@ export async function sendTelegramMessage(chatId: string, text: string) {
 }
 
 export async function drainTelegramOutbox(shopId: string, limit = 10, dedupeKey?: string) {
+  await db.delete(notificationOutbox).where(and(
+    eq(notificationOutbox.shopId, shopId),
+    eq(notificationOutbox.kind, "event_report"),
+  ));
   if (!process.env.TELEGRAM_BOT_TOKEN?.trim()) {
     console.warn("[telegram] outbox skipped", { shopId, reason: "bot_token_missing" });
     return;
