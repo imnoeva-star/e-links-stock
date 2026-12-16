@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { SHOP_DAILY_REPORT_TIME } from "@/lib/time";
 
 type Session = { userId: string; shopId: string; fullName: string; email: string; role: "admin" | "vendor" };
 type Category = { id: string; name: string; active: boolean };
@@ -16,7 +17,7 @@ type Member = { id: string; fullName: string; email: string; role: "admin" | "ve
 type ShopOption = { shopId: string; name: string };
 type Settings = {
   name: string; currency: string; timezone: string; pricesEnabled: boolean;
-  telegramChatId: string | null; reportTime: string;
+  telegramChatId: string | null;
   telegramDelivery?: { status: string; lastError: string | null; kind?: string; sentAt?: string | null; createdAt?: string | null } | null;
   telegramConfiguration?: { botConfigured: boolean; destinationConfigured: boolean } | null;
 };
@@ -881,7 +882,7 @@ export default function StockApp() {
           </section>}
 
           {page === "reports" && <section className="page-section">
-            <PageHeading eyebrow="ANALYSE" title="Rapports & alertes" subtitle="Les données de cette page s’actualisent automatiquement. Telegram signale chaque vente immédiatement et envoie le rapport global quotidien à l’heure configurée." />
+            <PageHeading eyebrow="ANALYSE" title="Rapports & alertes" subtitle="Les données de cette page s’actualisent automatiquement. Telegram signale chaque vente immédiatement et envoie chaque jour à 20 h le rapport complet de cette boutique." />
             <div className="report-kpis">
               <Metric label="Ventes aujourd’hui" value={report?.salesCount ?? 0} detail={report?.reportDate ?? "Journée en cours"} icon="◉" />
               <Metric label="Montant des ventes" value={formatReportTotals(report, settings?.currency ?? "CDF")} detail="Par devise · journée en cours" icon="◈" />
@@ -915,7 +916,7 @@ export default function StockApp() {
                   </div>;
                 }) : <p className="field-hint">Aucun autre mouvement aujourd’hui.</p>}</div>
               </div>
-            </div> : <div className="empty-panel"><span className="empty-icon">▤</span><h3>En attente du rapport automatique</h3><p>Aucun rapport n’a encore été enregistré. La génération est prévue chaque jour à {settings?.reportTime ?? "l’heure configurée"} ({settings?.timezone ?? "fuseau horaire de la boutique"}). Le résultat apparaîtra ici après le prochain passage de l’ordonnanceur.</p></div>}
+            </div> : <div className="empty-panel"><span className="empty-icon">▤</span><h3>En attente du rapport automatique</h3><p>Aucun rapport n’a encore été enregistré. La génération est prévue chaque jour à {SHOP_DAILY_REPORT_TIME} ({settings?.timezone ?? "fuseau horaire de la boutique"}). Le résultat apparaîtra ici après le prochain passage de l’ordonnanceur.</p></div>}
           </section>}
 
           {page === "analytics" && session.role === "admin" && <AnalyticsView
@@ -925,32 +926,14 @@ export default function StockApp() {
           />}
 
           {page === "settings" && <section className="page-section">
-            <PageHeading eyebrow="ADMINISTRATION" title="Paramètres de la boutique" subtitle="Configurez la devise, l’horaire du rapport global quotidien et votre connexion Telegram." />
+            <PageHeading eyebrow="ADMINISTRATION" title="Paramètres de la boutique" subtitle="Configurez la devise, le fuseau horaire et votre connexion Telegram." />
             {session.role === "admin" && settings && <div className="settings-grid">
               <div className="panel"><div className="panel-heading"><div><h3>Préférences de la boutique</h3><p>Les paramètres s'appliquent uniquement à cette boutique.</p></div></div>
                 <form id="shop-settings-form" className="form-stack" onSubmit={(event) => submit(event, "/api/settings", "PATCH", readSettings(event))}>
                   <label>Devise par défaut des nouveaux articles<select name="currency" defaultValue={settings.currency} required>{CURRENCIES.map((currency) => <option key={currency.value} value={currency.value}>{currency.label}</option>)}</select></label>
                   <p className="field-hint">Changer ce réglage ne modifie pas les devises des articles ou ventes déjà enregistrés.</p>
                   <label>Fuseau horaire<input name="timezone" defaultValue={settings.timezone} required /></label>
-                  <div className="report-time-field" role="group" aria-label="Heure d'envoi du rapport">
-                    <span>Heure d'envoi du rapport global quotidien</span>
-                    <div className="report-time-selects">
-                      <select name="reportHour" aria-label="Heure" defaultValue={settings.reportTime.slice(0, 2)} required>
-                        {Array.from({ length: 24 }, (_, hour) => {
-                          const value = String(hour).padStart(2, "0");
-                          return <option key={value} value={value}>{value}</option>;
-                        })}
-                      </select>
-                      <span className="report-time-separator" aria-hidden="true">:</span>
-                      <select name="reportMinute" aria-label="Minute" defaultValue={settings.reportTime.slice(3, 5)} required>
-                        {Array.from({ length: 60 }, (_, minute) => {
-                          const value = String(minute).padStart(2, "0");
-                          return <option key={value} value={value}>{value}</option>;
-                        })}
-                      </select>
-                    </div>
-                  </div>
-                  <p className="field-hint">Le rapport global comprend ventes, mouvements de stock, niveaux restants et alertes. L’ordonnanceur vérifie l’heure toutes les cinq minutes et l’envoie à son premier passage après l’heure choisie.</p>
+                  <p className="field-hint">Le rapport quotidien comprend les ventes, les mouvements de stock, les niveaux restants et les alertes. Il est envoyé automatiquement à 20 h dans le fuseau horaire de la boutique.</p>
                   <p className="field-hint">Un prix unitaire est obligatoire pour créer une fiche de stock, la réapprovisionner et enregistrer ses ventes.</p>
                   <label>Chat ID Telegram<input name="telegramChatId" defaultValue={settings.telegramChatId ?? ""} placeholder="Ex. -1001234567890" /></label>
                 </form>
@@ -1070,15 +1053,9 @@ export default function StockApp() {
 
 function readSettings(event: FormEvent<HTMLFormElement>) {
   const form = new FormData(event.currentTarget);
-  const reportHour = form.get("reportHour");
-  const reportMinute = form.get("reportMinute");
-  const reportTime = typeof reportHour === "string" && typeof reportMinute === "string"
-    ? `${reportHour}:${reportMinute}`
-    : "";
   return {
     currency: form.get("currency"),
     timezone: form.get("timezone"),
-    reportTime,
     pricesEnabled: true,
     telegramChatId: form.get("telegramChatId"),
   };

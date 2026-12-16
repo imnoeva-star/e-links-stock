@@ -108,7 +108,6 @@ export const settingsSchema = z.object({
     z.string().trim().regex(/^(?:-?\d{5,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$/),
     z.literal(""),
   ]),
-  reportTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
   timezone: z.string().trim().min(1).max(80),
   currency,
 });

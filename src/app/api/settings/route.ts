@@ -18,14 +18,13 @@ export async function GET(request: Request) {
       currency: shops.currency,
       timezone: shops.timezone,
       telegramChatId: shopSettings.telegramChatId,
-      reportTime: shopSettings.reportTime,
     }).from(shops)
       .innerJoin(shopSettings, eq(shopSettings.shopId, shops.id))
       .where(eq(shops.id, session.shopId))
       .limit(1);
     if (session.role !== "admin") {
       return NextResponse.json({
-        settings: shop ? { ...shop, pricesEnabled: true, telegramChatId: null, reportTime: "20:00" } : null,
+        settings: shop ? { ...shop, pricesEnabled: true, telegramChatId: null } : null,
         telegramDelivery: null,
         telegramConfiguration: null,
       });
@@ -77,7 +76,6 @@ export async function PATCH(request: Request) {
       await tx.update(shopSettings).set({
         pricesEnabled: true,
         telegramChatId: input.telegramChatId || null,
-        reportTime: input.reportTime,
         updatedAt: new Date(),
       }).where(eq(shopSettings.shopId, session.shopId));
       await tx.update(notificationOutbox).set({

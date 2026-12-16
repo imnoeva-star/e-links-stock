@@ -11,6 +11,7 @@ import {
   resolvePlatformTelegramDestination,
 } from "@/lib/telegram";
 import { processPlatformDailyReport, updatePlatformCronHealth } from "@/lib/platform-monitoring";
+import { SHOP_DAILY_REPORT_TIME } from "@/lib/time";
 
 export const runtime = "nodejs";
 
@@ -49,7 +50,6 @@ export async function POST(request: Request) {
     const shopsToCheck = await db.select({
       shopId: shops.id,
       timezone: shops.timezone,
-      reportTime: shopSettings.reportTime,
       telegramChatId: shopSettings.telegramChatId,
     }).from(shops)
       .innerJoin(shopSettings, eq(shopSettings.shopId, shops.id))
@@ -89,13 +89,13 @@ export async function POST(request: Request) {
             eq(dailyReports.shopId, shop.shopId),
             eq(dailyReports.reportDate, local.date),
           )).limit(1);
-        const due = local.time >= shop.reportTime && !existingReport?.scheduledAt;
+        const due = local.time >= SHOP_DAILY_REPORT_TIME && !existingReport?.scheduledAt;
         console.info("[cron] shop schedule checked", {
           shopId: shop.shopId,
           timezone: shop.timezone,
           localDate: local.date,
           localTime: local.time,
-          configuredTime: shop.reportTime,
+          scheduledTime: SHOP_DAILY_REPORT_TIME,
           scheduledAt: existingReport?.scheduledAt?.toISOString() ?? null,
           action: due ? "generate_report" : "not_due_or_already_scheduled",
         });

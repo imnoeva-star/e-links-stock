@@ -1,3 +1,5 @@
+export const SHOP_DAILY_REPORT_TIME = "20:00";
+
 export function localDateKey(date: Date, timezone: string) {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: timezone,

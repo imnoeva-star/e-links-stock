@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import { dailyReports, notificationOutbox, shopSettings, shops } from "@/lib/db/schema";
 import { buildDailyShopReport, formatDailyShopReport } from "@/lib/reports";
 import { drainTelegramOutbox, getTelegramConfigurationIssues } from "@/lib/telegram";
-import { localDateKey } from "@/lib/time";
+import { localDateKey, SHOP_DAILY_REPORT_TIME } from "@/lib/time";
 
 export const runtime = "nodejs";
 
@@ -102,7 +102,6 @@ export async function POST(request: Request) {
     const now = new Date();
     const [schedule] = await db.select({
       timezone: shops.timezone,
-      reportTime: shopSettings.reportTime,
     }).from(shops)
       .innerJoin(shopSettings, eq(shopSettings.shopId, shops.id))
       .where(and(eq(shops.id, shopId), eq(shops.active, true)))
@@ -114,8 +113,8 @@ export async function POST(request: Request) {
       minute: "2-digit",
       hourCycle: "h23",
     }).format(now);
-    if (localNow < schedule.reportTime) {
-      return NextResponse.json({ error: "L’heure programmée du rapport n’est pas encore atteinte." }, { status: 409 });
+    if (localNow < SHOP_DAILY_REPORT_TIME) {
+      return NextResponse.json({ error: "Le rapport quotidien n’est pas programmé avant 20 h." }, { status: 409 });
     }
     const reportDate = localDateKey(now, schedule.timezone);
     const [existingReport] = await db.select({ scheduledAt: dailyReports.scheduledAt })
