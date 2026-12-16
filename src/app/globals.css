@@ -218,11 +218,9 @@ input, select { color: var(--ink); }
 .toast button { margin-left: auto; border: 0; color: #91a098; background: transparent; font-size: 17px; }
 .toast-error { border-color: #f0d8d8; color: #a94a52; background: #fff7f7; }
 
-.sale-layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(250px, .65fr); grid-template-areas: "form availability" "history availability"; grid-template-rows: auto auto; align-items: start; gap: 15px; }
+.sale-layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(250px, .65fr); gap: 15px; }
 .sale-panel { padding: 22px; }
-.sale-form-panel { grid-area: form; }
-.sale-history-panel { grid-area: history; }
-.sale-availability-panel { grid-area: availability; }
+.sale-history-panel { margin-top: 0; }
 .sale-history-count { flex: 0 0 auto; padding: 6px 9px; border-radius: 20px; color: #526dd1; background: #f0f3ff; font-size: 9px; font-weight: 700; }
 .sale-history-totals { display: grid; grid-template-columns: minmax(0, .7fr) minmax(0, 1.3fr); gap: 10px; margin-bottom: 12px; padding: 11px 12px; border: 1px solid #edf0f5; border-radius: 9px; background: #fafbfe; }
 .sale-history-totals > div { min-width: 0; display: grid; align-content: start; gap: 5px; }
@@ -483,7 +481,7 @@ input, select { color: var(--ink); }
   .metric-value { font-size: 19px; }
   .metric-top { font-size: 9px; }
   .overview-grid, .sale-layout, .report-grid, .settings-grid, .catalog-grid { grid-template-columns: 1fr; }
-  .sale-layout { grid-template-areas: "form" "history" "availability"; grid-template-rows: auto; gap: 11px; }
+  .sale-layout { gap: 11px; }
   .quick-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 12px; }
   .quick-actions > div { grid-column: 1 / -1; }
   .quick-actions > button { width: 100%; min-width: 0; gap: 9px; padding: 10px; }

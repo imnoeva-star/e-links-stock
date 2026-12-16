@@ -45,10 +45,10 @@ type AnalyticsData = {
   series: Array<{ bucket: string; currency: string; salesCount: number; salesTotal: string }>;
   topItems: Array<{ category: string; brand: string; model: string; currency: string; salesCount: number; unitsSold: number; salesTotal: string }>;
 };
-type Page = "overview" | "sales" | "stock" | "catalog" | "reports" | "analytics" | "settings";
+type Page = "overview" | "sales" | "history" | "stock" | "catalog" | "reports" | "analytics" | "settings";
 
 function isPage(value: unknown): value is Page {
-  return value === "overview" || value === "sales" || value === "stock" ||
+  return value === "overview" || value === "sales" || value === "history" || value === "stock" ||
     value === "catalog" || value === "reports" || value === "analytics" || value === "settings";
 }
 
@@ -306,7 +306,7 @@ export default function StockApp() {
   }, [page, session, showError]);
 
   useEffect(() => {
-    if (page !== "sales" || !session) return;
+    if (page !== "history" || !session) return;
     let active = true;
     let requestPending = false;
     const refresh = async () => {
@@ -804,6 +804,7 @@ export default function StockApp() {
   const nav: Array<{ id: Page; label: string; icon: string; admin?: boolean }> = [
     { id: "overview", label: "Vue d'ensemble", icon: "◫" },
     { id: "sales", label: "Ventes", icon: "◉" },
+    { id: "history", label: "Historique", icon: "◷" },
     { id: "stock", label: "Stock", icon: "▦" },
     { id: "catalog", label: "Catalogue", icon: "◇", admin: true },
     { id: "reports", label: "Rapports", icon: "▤", admin: true },
@@ -968,29 +969,33 @@ export default function StockApp() {
                 </form>
                 <p className="secure-note"><span>✓</span> Vente protégée contre les doublons et les stocks négatifs.</p>
               </div>
-              <section className="panel sale-history-panel" aria-labelledby="daily-sales-heading">
-                <div className="panel-heading">
-                  <div>
-                    <h3 id="daily-sales-heading">Historique des ventes du jour</h3>
-                    <p>{new Intl.DateTimeFormat("fr-FR", { dateStyle: "full", timeZone: shopTimezone }).format(clockNow)} · renouvelé à minuit</p>
-                  </div>
-                  <span className="sale-history-count">{todaySales.length} vente{todaySales.length === 1 ? "" : "s"}</span>
-                </div>
-                <div className="sale-history-totals">
-                  <div><span>Transactions aujourd’hui</span><strong>{todaySales.length}</strong></div>
-                  <div><span>Total par devise</span><strong>{formatCurrencyTotals(todaySales, settings?.pricesEnabled ?? true, settings?.currency ?? "CDF")}</strong></div>
-                </div>
-                {todaySales.length
-                  ? <SalesTable sales={todaySales} pricesEnabled={settings?.pricesEnabled ?? true} />
-                  : <div className="daily-sales-empty"><strong>Aucune vente aujourd’hui</strong><span>Les ventes passées restent conservées dans l’historique et les analyses.</span></div>}
-              </section>
-              <div className="panel sale-summary sale-availability-panel">
+              <div className="panel sale-summary">
                 <p className="eyebrow">DISPONIBILITÉ</p><h3>{activeStock.reduce((sum, item) => sum + item.quantity, 0)} <span>unités</span></h3>
                 <p className="muted">sur {activeStock.length} fiches de stock actives</p>
                 <div className="summary-rule" />
                 <div className="summary-stat"><span>Stock bas</span><strong className={lowStock.length ? "text-warning" : ""}>{lowStock.length} article(s)</strong></div>
                 <div className="summary-stat"><span>Ruptures</span><strong>{activeStock.filter((item) => item.quantity === 0).length} article(s)</strong></div>
               </div>
+            </div>
+          </section>}
+
+          {page === "history" && <section className="page-section">
+            <PageHeading eyebrow="HISTORIQUE" title="Historique des ventes" subtitle="Consultez les ventes de la journée dans une section dédiée. La liste repart sur une nouvelle journée à minuit, selon le fuseau horaire de la boutique." />
+            <div className="panel sale-history-panel" aria-labelledby="daily-sales-heading">
+              <div className="panel-heading">
+                <div>
+                  <h3 id="daily-sales-heading">Ventes du jour</h3>
+                  <p>{new Intl.DateTimeFormat("fr-FR", { dateStyle: "full", timeZone: shopTimezone }).format(clockNow)} · données actualisées automatiquement</p>
+                </div>
+                <span className="sale-history-count">{todaySales.length} vente{todaySales.length === 1 ? "" : "s"}</span>
+              </div>
+              <div className="sale-history-totals">
+                <div><span>Transactions aujourd’hui</span><strong>{todaySales.length}</strong></div>
+                <div><span>Total par devise</span><strong>{formatCurrencyTotals(todaySales, settings?.pricesEnabled ?? true, settings?.currency ?? "CDF")}</strong></div>
+              </div>
+              {todaySales.length
+                ? <SalesTable sales={todaySales} pricesEnabled={settings?.pricesEnabled ?? true} timezone={shopTimezone} />
+                : <div className="daily-sales-empty"><strong>Aucune vente aujourd’hui</strong><span>Les ventes passées restent conservées dans les données de la boutique.</span></div>}
             </div>
           </section>}
 
@@ -1225,7 +1230,7 @@ function Overview({ todaySales, todayTotal, activeCount, unitsAvailable, lowStoc
       <Metric label="Alertes de stock" value={lowStock.length} detail={lowStock.length ? "À vérifier rapidement" : "Tout est sous contrôle"} icon="!" />
     </div>
     <div className="overview-grid">
-      <div className="panel"><div className="panel-heading"><div><h3>Activité récente</h3><p>Les dernières ventes enregistrées</p></div><button className="text-button" onClick={() => onNavigate("sales")}>Toutes les ventes</button></div>
+      <div className="panel"><div className="panel-heading"><div><h3>Activité récente</h3><p>Les dernières ventes enregistrées</p></div><button className="text-button" onClick={() => onNavigate("history")}>Toutes les ventes</button></div>
         {recentSales.length ? <SalesTable sales={recentSales} pricesEnabled={pricesEnabled} compact /> : <div className="inline-empty"><span>◉</span><div><strong>Aucune vente pour le moment</strong><small>Les ventes apparaîtront ici après leur enregistrement.</small></div></div>}
       </div>
       <div className="panel"><div className="panel-heading"><div><h3>À surveiller</h3><p>Articles sous leur seuil configuré</p></div><span className="alert-count">{lowStock.length}</span></div>
@@ -1326,10 +1331,19 @@ function SalesChart({ sales, currency, pricesEnabled, timezone }: { sales: Sale[
   </div>;
 }
 
-function SalesTable({ sales, pricesEnabled, compact = false }: { sales: Sale[]; pricesEnabled: boolean; compact?: boolean }) {
+function SalesTable({ sales, pricesEnabled, compact = false, timezone }: {
+  sales: Sale[]; pricesEnabled: boolean; compact?: boolean; timezone?: string;
+}) {
+  const dateOptions: Intl.DateTimeFormatOptions = {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(timezone ? { timeZone: timezone } : {}),
+  };
   return <>
     <div className="table-scroll sales-desktop"><table className="data-table"><thead><tr><th>Référence</th><th>Vendeur</th><th>Date</th><th>Articles</th><th className="align-right">Montant</th></tr></thead><tbody>
-    {sales.map((sale) => <tr key={sale.id}><td><span className="sale-ref">#{sale.id.slice(0, 8).toUpperCase()}</span></td><td>{sale.sellerName}</td><td>{new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(sale.createdAt))}</td><td>{Array.isArray(sale.lines) ? sale.lines.map((line) => `${line.brand} ${line.model} · ${line.category} ×${line.quantity}`).join(", ") : "—"}</td><td className="align-right amount-cell">{pricesEnabled ? money(sale.totalAmount, sale.currency) : "—"}</td></tr>)}
+    {sales.map((sale) => <tr key={sale.id}><td><span className="sale-ref">#{sale.id.slice(0, 8).toUpperCase()}</span></td><td>{sale.sellerName}</td><td>{new Intl.DateTimeFormat("fr-FR", dateOptions).format(new Date(sale.createdAt))}</td><td>{Array.isArray(sale.lines) ? sale.lines.map((line) => `${line.brand} ${line.model} · ${line.category} ×${line.quantity}`).join(", ") : "—"}</td><td className="align-right amount-cell">{pricesEnabled ? money(sale.totalAmount, sale.currency) : "—"}</td></tr>)}
     </tbody></table>{!sales.length && !compact && <div className="table-empty">Aucune vente dans la période sélectionnée.</div>}</div>
     <div className={`sales-mobile-list ${compact ? "is-compact" : ""}`}>
       {sales.map((sale) => <article className="sale-card" key={sale.id}>
@@ -1337,7 +1351,7 @@ function SalesTable({ sales, pricesEnabled, compact = false }: { sales: Sale[]; 
         <div className="sale-card-lines">{Array.isArray(sale.lines) && sale.lines.length
           ? sale.lines.map((line, index) => <p key={`${line.brand}-${line.model}-${line.category}-${index}`}><strong>{line.brand} {line.model}</strong><span>{line.category} · ×{line.quantity}</span></p>)
           : <p>Articles indisponibles</p>}</div>
-        <div className="sale-card-meta"><span>{sale.sellerName}</span><time dateTime={sale.createdAt}>{new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(sale.createdAt))}</time></div>
+        <div className="sale-card-meta"><span>{sale.sellerName}</span><time dateTime={sale.createdAt}>{new Intl.DateTimeFormat("fr-FR", dateOptions).format(new Date(sale.createdAt))}</time></div>
       </article>)}
       {!sales.length && !compact && <div className="table-empty">Aucune vente dans la période sélectionnée.</div>}
     </div>
