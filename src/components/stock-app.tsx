@@ -747,11 +747,11 @@ export default function StockApp() {
           <p className="eyebrow">E-LINKS · GESTION DE STOCK</p>
           <h1>Le stock clair.<br /><span>Le commerce fluide.</span></h1>
           <p className="auth-copy">Accessoires, pièces et ventes réunis dans un espace simple, pensé pour votre boutique.</p>
-          <div className="auth-proof"><span className="proof-dot" /> Vos données restent isolées par boutique</div>
+          {authMode !== "login" && <div className="auth-proof"><span className="proof-dot" /> Vos données restent isolées par boutique</div>}
         </section>
         <section className="auth-card">
-          <p className="eyebrow">{authMode === "signup" || authMode === "verify" ? "CRÉATION DE BOUTIQUE" : "ESPACE DE TRAVAIL"}</p>
-          <h2>{authMode === "signup" ? "Créez votre boutique" : authMode === "verify" ? "Confirmez votre e-mail" : "Content de vous revoir"}</h2>
+          {authMode !== "login" && <p className="eyebrow">CRÉATION DE BOUTIQUE</p>}
+          <h2>{authMode === "signup" ? "Créez votre boutique" : authMode === "verify" ? "Confirmez votre e-mail" : "Bienvenue"}</h2>
           <p className="muted">{authMode === "signup" ? "Créez votre espace propriétaire. L’accès d’essai dure 7 jours." : authMode === "verify" ? `Saisissez le code à six chiffres envoyé à ${verificationEmail}.` : "Connectez-vous pour gérer votre stock."}</p>
           <div className="auth-mode-switch" role="group" aria-label="Type de connexion">
             {authMode !== "verify" && <>
@@ -795,7 +795,7 @@ export default function StockApp() {
             <button type="button" className="text-button auth-back-button" onClick={() => setAuthMode("signup")}>Modifier l’inscription</button>
           </div>}
           {notice && <p className={notice.error ? "notice notice-error" : "notice"}>{notice.text}</p>}
-          <p className="auth-footnote">Données isolées par boutique · Confirmation par e-mail · Essai gratuit 7 jours</p>
+          {authMode !== "login" && <p className="auth-footnote">Données isolées par boutique · Confirmation par e-mail · Essai gratuit 7 jours</p>}
         </section>
       </main>
     );
