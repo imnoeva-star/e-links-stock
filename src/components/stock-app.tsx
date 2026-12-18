@@ -1395,24 +1395,95 @@ function CatalogManager({ catalog, working, submit, toggle, deleteItem, rename, 
   editStock: (item: StockItem) => Promise<void>;
   currency: string;
 }) {
-  const activeBrands = catalog.brands.filter((item) => item.active);
   const activeCategories = catalog.categories.filter((item) => item.active);
   const activeModels = catalog.models.filter((item) => item.active);
+  const [selectedBrandId, setSelectedBrandId] = useState<string | null>(null);
+  const selectedBrand = catalog.brands.find((item) => item.id === selectedBrandId);
+
+  if (selectedBrand) {
+    const brandModels = catalog.models.filter((item) => item.brandId === selectedBrand.id);
+    const brandModelIds = new Set(brandModels.map((item) => item.id));
+    const brandStock = catalog.stock.filter((item) => brandModelIds.has(item.modelId));
+    return <section className="catalog-brand-page">
+      <button type="button" className="catalog-back-button" onClick={() => setSelectedBrandId(null)}>← Toutes les marques</button>
+      <div className="catalog-brand-heading">
+        <span className="catalog-brand-avatar">{selectedBrand.name.slice(0, 1).toUpperCase()}</span>
+        <div><p className="eyebrow">MARQUE D’APPAREILS</p><h2>{selectedBrand.name}</h2><p>{brandModels.length} modèle(s) · {brandStock.length} fiche(s) de stock associée(s)</p></div>
+      </div>
+      {!selectedBrand.active && <p className="catalog-brand-inactive">Cette marque est désactivée. Ses modèles et fiches restent visibles, mais ne peuvent pas être ajoutés aux ventes.</p>}
+      <div className="catalog-brand-content">
+        <section className="panel catalog-brand-models">
+          <div className="panel-heading"><div><h3>Modèles de {selectedBrand.name}</h3><p>Ajoutez par exemple iPhone X, XR, 11 ou 12.</p></div><span className="catalog-count">{brandModels.length}</span></div>
+          {brandModels.length ? <div className="catalog-brand-model-list">
+            {brandModels.map((model) => {
+              const modelStock = catalog.stock.filter((item) => item.modelId === model.id);
+              const linkedCategoryIds = new Set(modelStock.map((item) => item.categoryId));
+              const availableCategories = activeCategories.filter((category) => !linkedCategoryIds.has(category.id));
+              return <article className={`catalog-model-card${model.active ? "" : " is-inactive"}`} key={model.id}>
+                <div className="catalog-model-heading">
+                  <span className="catalog-model-mark">{model.name.slice(0, 1).toUpperCase()}</span>
+                  <div className="catalog-model-title"><strong>{model.name}</strong><small>{modelStock.length} type(s) d’article associé(s)</small></div>
+                  <button className="mini-icon-button" title="Renommer le modèle" onClick={() => void rename("model", model.id, model.name)}>✎</button>
+                  <button className="mini-icon-button" title={model.active ? "Désactiver le modèle" : "Réactiver le modèle"} onClick={() => void toggle("model", model)}>{model.active ? "−" : "+"}</button>
+                  <button className="mini-icon-button delete-icon" title="Supprimer si aucune fiche de stock ne l’utilise" onClick={() => void deleteItem("model", { id: model.id, name: `${selectedBrand.name} ${model.name}` })}>×</button>
+                </div>
+                <div className="catalog-model-stock">
+                  {modelStock.length ? modelStock.map((item) => <div className={`catalog-model-stock-row${item.active ? "" : " is-inactive"}`} key={item.id}>
+                    <span className="catalog-model-category">{item.categoryName}</span>
+                    <span className="catalog-model-stock-meta">{item.quantity} u. · {item.unitPrice === null ? "Prix requis" : money(item.unitPrice, item.currency)} · seuil {item.lowStockThreshold}</span>
+                    <button className="mini-icon-button" title="Modifier la fiche de stock" onClick={() => void editStock(item)}>✎</button>
+                    <button className="mini-icon-button" title={item.active ? "Désactiver la fiche" : "Réactiver la fiche"} onClick={() => void toggle("stock", item)}>{item.active ? "−" : "+"}</button>
+                  </div>) : <p className="catalog-model-empty">Aucun type d’article associé à ce modèle.</p>}
+                </div>
+                {model.active && selectedBrand.active && <form className="catalog-link-form" onSubmit={(event) => {
+                  const form = event.currentTarget;
+                  const data = new FormData(form);
+                  void submit(event, "/api/catalog", "POST", {
+                    kind: "stock",
+                    categoryId: data.get("categoryId"),
+                    modelId: model.id,
+                    quantity: Number(data.get("quantity")),
+                    unitPrice: Number(data.get("unitPrice")),
+                    currency: data.get("currency"),
+                    lowStockThreshold: Number(data.get("threshold")),
+                  }, () => form.reset());
+                }}>
+                  {availableCategories.length ? <>
+                    <label className="catalog-link-category">Type d’article<select name="categoryId" required defaultValue=""><option value="" disabled>Choisir une catégorie existante</option>{availableCategories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+                    <label>Stock initial<input name="quantity" type="number" min="0" step="1" defaultValue="0" required /></label>
+                    <label>Prix unitaire<input name="unitPrice" type="number" min="0" max="9999999999" step="0.01" required /></label>
+                    <label>Devise<select name="currency" defaultValue={currency} required>{CURRENCIES.map((option) => <option key={option.value} value={option.value}>{option.value}</option>)}</select></label>
+                    <label>Seuil bas<input name="threshold" type="number" min="0" step="1" defaultValue="0" required /></label>
+                    <button className="button button-secondary" disabled={working}>＋ Associer au modèle</button>
+                  </> : <p className="catalog-model-empty">{activeCategories.length ? "Tous les types d’articles actifs sont déjà associés." : "Créez d’abord un type d’article dans le catalogue."}</p>}
+                </form>}
+              </article>;
+            })}
+          </div> : <div className="catalog-brand-empty"><strong>Aucun modèle pour cette marque</strong><span>Ajoutez un modèle ci-dessous, puis associez-y des types d’articles.</span></div>}
+        </section>
+        {selectedBrand.active && <section className="panel catalog-add-model">
+          <div className="panel-heading"><div><h3>Ajouter un modèle</h3><p>Il sera rattaché à {selectedBrand.name}.</p></div><span className="catalog-icon">▣</span></div>
+          <form className="form-stack compact-form" onSubmit={(event) => {
+            const form = event.currentTarget;
+            const name = new FormData(form).get("name");
+            void submit(event, "/api/catalog", "POST", { kind: "model", brandId: selectedBrand.id, name }, () => form.reset());
+          }}>
+            <label>Nom du modèle<input name="name" required maxLength={100} placeholder="Ex. iPhone 12, Galaxy S23…" /></label>
+            <button className="button button-primary" disabled={working}>＋ Créer le modèle</button>
+          </form>
+        </section>}
+      </div>
+    </section>;
+  }
+
   return <div className="catalog-grid">
     <CatalogCard title="Types d’accessoires" subtitle="Catégories entièrement personnalisables" count={catalog.categories.length} icon="◇">
       <form className="inline-create" onSubmit={(event) => { const form = event.currentTarget; const name = new FormData(form).get("name"); void submit(event, "/api/catalog", "POST", { kind: "category", name }, () => form.reset()); }}><input name="name" required maxLength={80} placeholder="Ex. Écran, batterie…" /><button disabled={working}>＋ Ajouter</button></form>
       <CatalogItems items={catalog.categories} kind="category" rename={rename} toggle={toggle} deleteItem={deleteItem} />
     </CatalogCard>
-    <CatalogCard title="Marques" subtitle="Marques de vos appareils" count={catalog.brands.length} icon="◉">
+    <CatalogCard title="Marques" subtitle="Ouvrez une marque pour gérer ses modèles et accessoires" count={catalog.brands.length} icon="◉">
       <form className="inline-create" onSubmit={(event) => { const form = event.currentTarget; const name = new FormData(form).get("name"); void submit(event, "/api/catalog", "POST", { kind: "brand", name }, () => form.reset()); }}><input name="name" required maxLength={80} placeholder="Nom de marque" /><button disabled={working}>＋ Ajouter</button></form>
-      <CatalogItems items={catalog.brands} kind="brand" rename={rename} toggle={toggle} deleteItem={deleteItem} />
-    </CatalogCard>
-    <CatalogCard title="Modèles" subtitle="Rattachés à une marque" count={catalog.models.length} icon="▣">
-      <form className="form-stack compact-form" onSubmit={(event) => { const form = event.currentTarget; const data = new FormData(form); void submit(event, "/api/catalog", "POST", { kind: "model", brandId: data.get("brandId"), name: data.get("name") }, () => form.reset()); }}>
-        <select name="brandId" required defaultValue=""><option value="" disabled>Choisir une marque</option>{activeBrands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}</select>
-        <div className="inline-create"><input name="name" required maxLength={100} placeholder="Ex. Modèle ou référence" /><button disabled={working}>＋ Ajouter</button></div>
-      </form>
-      <CatalogItems items={catalog.models.map((item) => ({ ...item, displayName: `${item.brandName} ${item.name}` }))} kind="model" rename={rename} toggle={toggle} deleteItem={deleteItem} />
+      <CatalogItems items={catalog.brands} kind="brand" rename={rename} toggle={toggle} deleteItem={deleteItem} onSelect={setSelectedBrandId} />
     </CatalogCard>
     <CatalogCard title="Fiches de stock" subtitle="Liaison accessoire + modèle" count={catalog.stock.length} icon="▦">
       <form className="form-stack compact-form" onSubmit={(event) => {
@@ -1444,13 +1515,18 @@ function CatalogCard({ title, subtitle, count, icon, children }: { title: string
   return <div className="panel catalog-card"><div className="panel-heading"><div className="catalog-title"><span className="catalog-icon">{icon}</span><div><h3>{title}</h3><p>{subtitle}</p></div></div><span className="catalog-count">{count}</span></div>{children}</div>;
 }
 
-function CatalogItems({ items, kind, rename, toggle, deleteItem }: {
+function CatalogItems({ items, kind, rename, toggle, deleteItem, onSelect }: {
   items: Array<{ id: string; name: string; displayName?: string; active: boolean }>; kind: string;
   rename: (kind: string, id: string, name: string) => Promise<void>;
   toggle: (kind: string, item: { id: string; active: boolean }) => Promise<void>;
   deleteItem: (kind: string, item: { id: string; name: string }) => Promise<void>;
+  onSelect?: (id: string) => void;
 }) {
-  return <div className="catalog-item-list">{items.map((item) => <div className={`catalog-item ${item.active ? "" : "is-inactive"}`} key={item.id}><span className="catalog-status-dot" /><span className="catalog-item-name">{item.displayName ?? item.name}</span><button className="mini-icon-button" title="Renommer" onClick={() => void rename(kind, item.id, item.name)}>✎</button><button className="mini-icon-button" title={item.active ? "Désactiver" : "Réactiver"} onClick={() => void toggle(kind, item)}>{item.active ? "−" : "+"}</button><button className="mini-icon-button delete-icon" title="Supprimer si aucun historique" onClick={() => void deleteItem(kind, { id: item.id, name: item.name })}>×</button></div>)}{items.length === 0 && <div className="small-empty">Aucun élément pour le moment.</div>}</div>;
+  return <div className="catalog-item-list">{items.map((item) => <div className={`catalog-item ${item.active ? "" : "is-inactive"}`} key={item.id}><span className="catalog-status-dot" />
+    {onSelect
+      ? <button type="button" className="catalog-item-name catalog-item-open" onClick={() => onSelect(item.id)}>{item.name}<span aria-hidden="true">›</span></button>
+      : <span className="catalog-item-name">{item.displayName ?? item.name}</span>}
+    <button className="mini-icon-button" title="Renommer" onClick={() => void rename(kind, item.id, item.name)}>✎</button><button className="mini-icon-button" title={item.active ? "Désactiver" : "Réactiver"} onClick={() => void toggle(kind, item)}>{item.active ? "−" : "+"}</button><button className="mini-icon-button delete-icon" title="Supprimer si aucun historique" onClick={() => void deleteItem(kind, { id: item.id, name: item.name })}>×</button></div>)}{items.length === 0 && <div className="small-empty">Aucun élément pour le moment.</div>}</div>;
 }
 
 function analyticsBuckets(period: AnalyticsPeriod, anchorDate: string) {

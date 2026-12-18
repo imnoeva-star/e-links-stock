@@ -350,7 +350,46 @@ input, select { color: var(--ink); }
 .catalog-status-dot { width: 6px; height: 6px; border-radius: 50%; background: #52b78b; }
 .catalog-item.is-inactive .catalog-status-dot { background: #c5ccd6; }
 .catalog-item-name { min-width: 0; flex: 1; overflow: hidden; color: #667287; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.catalog-item-open { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
+.catalog-item-open:hover { color: #526dd1; }
+.catalog-item-open > span { color: #9aa5b5; font-size: 17px; line-height: 1; }
 .catalog-item.is-inactive .catalog-item-name { color: #aab3c0; }
+.catalog-item-open:focus-visible, .catalog-back-button:focus-visible { outline: 3px solid rgba(66,108,245,.25); outline-offset: 2px; border-radius: 5px; }
+.catalog-brand-page { display: grid; gap: 15px; }
+.catalog-back-button { width: fit-content; padding: 7px 10px; border: 1px solid #e6eaf2; border-radius: 8px; color: #61708a; background: #fff; font-size: 10px; font-weight: 700; }
+.catalog-back-button:hover { border-color: #cbd5ff; color: #526dd1; background: #fafbff; }
+.catalog-brand-heading { display: flex; align-items: center; gap: 14px; padding: 18px; border: 1px solid #e9edf5; border-radius: 13px; background: linear-gradient(120deg, #fff, #f8f9ff); }
+.catalog-brand-avatar { width: 48px; height: 48px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 15px; color: #526dd1; background: #edf0ff; font: 800 24px Manrope, sans-serif; }
+.catalog-brand-heading .eyebrow { margin-bottom: 4px; }
+.catalog-brand-heading h2 { margin: 0; color: #344057; font: 800 21px Manrope, sans-serif; }
+.catalog-brand-heading p:last-child { margin: 4px 0 0; color: #8995a8; font-size: 10px; }
+.catalog-brand-inactive { margin: 0; padding: 10px 12px; border: 1px solid #f1e4c9; border-radius: 9px; color: #9b702a; background: #fffbf2; font-size: 10px; }
+.catalog-brand-content { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, .7fr); align-items: start; gap: 15px; }
+.catalog-brand-models, .catalog-add-model { min-width: 0; }
+.catalog-brand-model-list { display: grid; gap: 11px; }
+.catalog-model-card { min-width: 0; padding: 13px; border: 1px solid #e9edf4; border-radius: 11px; background: #fff; }
+.catalog-model-card.is-inactive { background: #fafbfc; }
+.catalog-model-heading { display: flex; align-items: center; gap: 7px; }
+.catalog-model-mark { width: 29px; height: 29px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 9px; color: #6678d9; background: #eff2ff; font-size: 11px; font-weight: 800; }
+.catalog-model-title { min-width: 0; flex: 1; display: grid; gap: 3px; }
+.catalog-model-title strong { color: #43516a; font: 750 12px Manrope, sans-serif; }
+.catalog-model-title small { color: #9aa5b4; font-size: 9px; }
+.catalog-model-stock { display: grid; margin: 9px 0; }
+.catalog-model-stock-row { display: grid; grid-template-columns: minmax(90px, .7fr) minmax(0, 1fr) auto auto; align-items: center; gap: 6px; min-height: 35px; border-top: 1px solid #f0f2f6; }
+.catalog-model-stock-row.is-inactive { opacity: .65; }
+.catalog-model-category { color: #596780; font-size: 10px; font-weight: 700; }
+.catalog-model-stock-meta { min-width: 0; color: #919daf; font-size: 9px; overflow-wrap: anywhere; }
+.catalog-model-empty, .catalog-brand-empty { margin: 0; padding: 12px 4px; color: #99a4b3; font-size: 10px; }
+.catalog-brand-empty { display: grid; gap: 5px; padding: 24px 12px; border: 1px dashed #e2e8f0; border-radius: 10px; text-align: center; }
+.catalog-brand-empty strong { color: #69778d; font-size: 11px; }
+.catalog-brand-empty span { font-size: 9px; }
+.catalog-link-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; gap: 8px; padding-top: 9px; border-top: 1px solid #edf0f5; }
+.catalog-link-form label { min-width: 0; display: grid; gap: 4px; color: #8995a8; font-size: 8px; font-weight: 600; }
+.catalog-link-form .catalog-link-category { grid-column: 1 / -1; }
+.catalog-link-form input, .catalog-link-form select { width: 100%; min-width: 0; height: 35px; padding: 0 7px; border: 1px solid #e4e9f1; border-radius: 7px; outline: 0; color: #43516a; background: #fff; font-size: 10px; }
+.catalog-link-form input:focus, .catalog-link-form select:focus { border-color: #9cb1ff; box-shadow: 0 0 0 2px rgba(66,108,245,.1); }
+.catalog-link-form .button { grid-column: 1 / -1; min-height: 35px; padding: 0 9px; white-space: nowrap; font-size: 9px; }
+.catalog-add-model { padding: 17px; }
 .mini-icon-button { width: 24px; height: 24px; border: 0; border-radius: 6px; color: #9aa5b5; background: transparent; font-size: 13px; }
 .mini-icon-button:hover { color: #596ed2; background: #f2f4ff; }
 .mini-icon-button.delete-icon:hover { color: #c4525c; background: #fff0f1; }
@@ -481,6 +520,7 @@ input, select { color: var(--ink); }
   .metric-value { font-size: 19px; }
   .metric-top { font-size: 9px; }
   .overview-grid, .sale-layout, .report-grid, .settings-grid, .catalog-grid { grid-template-columns: 1fr; }
+  .catalog-brand-content { grid-template-columns: 1fr; }
   .sale-layout { gap: 11px; }
   .quick-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 12px; }
   .quick-actions > div { grid-column: 1 / -1; }
@@ -488,6 +528,13 @@ input, select { color: var(--ink); }
   .quick-actions button strong { font-size: 11px; }
   .quick-actions button small { font-size: 9px; }
   .panel { padding: 15px; }
+  .catalog-link-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .catalog-model-stock-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .catalog-model-stock-meta { grid-column: 1; grid-row: 2; padding-bottom: 5px; }
+  .catalog-model-stock-row > .mini-icon-button:nth-last-child(2),
+  .catalog-model-stock-row > .mini-icon-button:last-child { grid-row: 1 / span 2; }
+  .catalog-model-stock-row > .mini-icon-button:nth-last-child(2) { grid-column: 2; }
+  .catalog-model-stock-row > .mini-icon-button:last-child { grid-column: 3; }
   .sale-panel .panel-heading { margin-bottom: 14px; }
   .sale-panel .form-stack { gap: 12px; }
   .sale-item-list { max-height: 180px; gap: 9px; }
