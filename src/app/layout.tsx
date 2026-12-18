@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
+import AppInstallPrompt from "@/components/app-install-prompt";
 import ServiceWorker from "@/components/service-worker";
 import "./globals.css";
 
@@ -24,6 +25,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <Script src="/e-links-intro.js" strategy="beforeInteractive" />
         <ServiceWorker />
         {children}
+        <AppInstallPrompt />
       </body>
     </html>
   );
