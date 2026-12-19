@@ -337,6 +337,18 @@ export default function StockApp({ initialPage = "overview" }: { initialPage?: P
         if (active) showError(error);
       }
     };
+    const handleServiceWorkerMessage = (event: MessageEvent) => {
+      const data: unknown = event.data;
+      if (
+        typeof data === "object" &&
+        data !== null &&
+        "type" in data &&
+        data.type === "sales-alerts-updated"
+      ) {
+        void refresh();
+      }
+    };
+    navigator.serviceWorker?.addEventListener("message", handleServiceWorkerMessage);
     void refresh();
     const interval = window.setInterval(() => {
       if (document.visibilityState === "visible") void refresh();
@@ -344,8 +356,19 @@ export default function StockApp({ initialPage = "overview" }: { initialPage?: P
     return () => {
       active = false;
       window.clearInterval(interval);
+      navigator.serviceWorker?.removeEventListener("message", handleServiceWorkerMessage);
     };
   }, [page, session, showError]);
+
+  useEffect(() => {
+    if (typeof navigator.setAppBadge !== "function" || typeof navigator.clearAppBadge !== "function") return;
+    const update = session?.role === "admin" && salesAlertUnreadCount > 0
+      ? navigator.setAppBadge(salesAlertUnreadCount)
+      : navigator.clearAppBadge();
+    void update.catch((error: unknown) => {
+      console.warn("[app-badge] could not update app badge", error);
+    });
+  }, [salesAlertUnreadCount, session?.role]);
 
   useEffect(() => {
     if (page !== "history" || !session) return;

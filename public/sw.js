@@ -30,6 +30,16 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
+function updateAppBadge(unreadCount) {
+  if (unreadCount > 0 && typeof self.navigator.setAppBadge === "function") {
+    return self.navigator.setAppBadge(unreadCount);
+  }
+  if (unreadCount === 0 && typeof self.navigator.clearAppBadge === "function") {
+    return self.navigator.clearAppBadge();
+  }
+  return Promise.resolve();
+}
+
 self.addEventListener("push", (event) => {
   let payload = {};
   try {
@@ -40,12 +50,25 @@ self.addEventListener("push", (event) => {
   const title = typeof payload.title === "string" ? payload.title : "Nouvelle alerte E-Links";
   const body = typeof payload.body === "string" ? payload.body : "Une nouvelle activité est disponible.";
   const url = typeof payload.data?.url === "string" ? payload.data.url : "/reports/sales-alerts";
-  event.waitUntil(self.registration.showNotification(title, {
-    body,
-    icon: "/icon.svg",
-    badge: "/icon.svg",
-    data: { url },
-  }));
+  const unreadCount = payload.data?.unreadCount;
+  const badgeUpdate = Number.isSafeInteger(unreadCount) && unreadCount >= 0
+    ? updateAppBadge(unreadCount).catch((error) => {
+      console.error("[service-worker] app badge update failed", error);
+    })
+    : Promise.resolve();
+  const notifyClients = self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+    clients.forEach((client) => client.postMessage({ type: "sales-alerts-updated" }));
+  });
+  event.waitUntil(Promise.all([
+    self.registration.showNotification(title, {
+      body,
+      icon: "/icon.svg",
+      badge: "/icon.svg",
+      data: { url },
+    }),
+    badgeUpdate,
+    notifyClients,
+  ]));
 });
 
 self.addEventListener("notificationclick", (event) => {

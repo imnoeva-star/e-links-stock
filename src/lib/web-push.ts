@@ -1,8 +1,8 @@
 import * as webPush from "web-push";
 import type { PushSubscription as WebPushSubscription } from "web-push";
-import { and, eq } from "drizzle-orm";
+import { and, count, eq, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { pushSubscriptions } from "@/lib/db/schema";
+import { pushSubscriptions, salesAlerts } from "@/lib/db/schema";
 
 type VapidConfig = { publicKey: string; privateKey: string; subject: string };
 export type SalePushResult = {
@@ -47,11 +47,17 @@ export async function sendSalePushNotification(input: {
   }).from(pushSubscriptions).where(eq(pushSubscriptions.shopId, input.shopId));
   if (!subscribers.length) return { status: "no_subscribers", sent: 0, failed: 0 };
 
+  const [unreadAlerts] = await db.select({ value: count() }).from(salesAlerts)
+    .where(and(eq(salesAlerts.shopId, input.shopId), isNull(salesAlerts.readAt)));
+
   webPush.setVapidDetails(config.subject, config.publicKey, config.privateKey);
   const payload = JSON.stringify({
     title: input.title,
     body: input.body,
-    data: { url: `/reports/sales-alerts?alertId=${encodeURIComponent(input.alertId)}` },
+    data: {
+      url: `/reports/sales-alerts?alertId=${encodeURIComponent(input.alertId)}`,
+      unreadCount: unreadAlerts.value,
+    },
   });
 
   const results = await Promise.all(subscribers.map(async (subscriber) => {
