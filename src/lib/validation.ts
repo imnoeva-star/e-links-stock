@@ -3,6 +3,7 @@ import { z } from "zod";
 const uuid = z.string().uuid();
 const password = z.string().min(10).max(128);
 const name = z.string().trim().min(1).max(120);
+const modelName = z.string().trim().min(1).max(100);
 const currency = z.string().trim().transform((value) => value.toUpperCase()).pipe(z.enum(["USD", "CDF", "EUR"]));
 const definedPrice = z.number().finite().min(0).max(9999999999);
 
@@ -56,7 +57,7 @@ export const platformIncidentUpdateSchema = z.object({
 export const catalogCreateSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("category"), name }),
   z.object({ kind: z.literal("brand"), name }),
-  z.object({ kind: z.literal("model"), brandId: uuid, name }),
+  z.object({ kind: z.literal("model"), brandId: uuid, name: modelName }),
   z.object({
     kind: z.literal("stock"),
     categoryId: uuid,
@@ -71,7 +72,7 @@ export const catalogCreateSchema = z.discriminatedUnion("kind", [
 export const catalogUpdateSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("category"), id: uuid, name: name.optional(), active: z.boolean().optional() }),
   z.object({ kind: z.literal("brand"), id: uuid, name: name.optional(), active: z.boolean().optional() }),
-  z.object({ kind: z.literal("model"), id: uuid, brandId: uuid.optional(), name: name.optional(), active: z.boolean().optional() }),
+  z.object({ kind: z.literal("model"), id: uuid, brandId: uuid.optional(), name: modelName.optional(), active: z.boolean().optional() }),
   z.object({
     kind: z.literal("stock"),
     id: uuid,
@@ -95,6 +96,18 @@ export const saleSchema = z.object({
   stockItemId: uuid,
   quantity: z.number().int().min(1).max(1000000),
 });
+
+const pushEndpoint = z.string().url().max(2048).refine((value) => new URL(value).protocol === "https:");
+
+export const pushSubscriptionSchema = z.object({
+  endpoint: pushEndpoint,
+  keys: z.object({
+    p256dh: z.string().min(1).max(256),
+    auth: z.string().min(1).max(256),
+  }),
+});
+
+export const pushUnsubscribeSchema = z.object({ endpoint: pushEndpoint });
 
 export const restockSchema = z.object({
   stockItemId: uuid,

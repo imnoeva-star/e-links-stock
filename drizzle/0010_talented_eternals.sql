@@ -1,0 +1,1 @@
+ALTER TABLE "sales_alerts" ALTER COLUMN "amount" DROP NOT NULL;

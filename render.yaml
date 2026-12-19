@@ -15,6 +15,12 @@ services:
         generateValue: true
       - key: TELEGRAM_BOT_TOKEN
         sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        value: mailto:admin@e-links-stock.onrender.com
       - key: CRON_SECRET
         sync: false
       - key: RESEND_API_KEY

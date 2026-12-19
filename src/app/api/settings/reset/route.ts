@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import {
   dailyReports,
   notificationOutbox,
+  salesAlerts,
   saleLines,
   sales,
   shopMemberships,
@@ -46,6 +47,7 @@ export async function POST(request: Request) {
 
     await db.transaction(async (tx) => {
       await tx.delete(stockMovements).where(eq(stockMovements.shopId, session.shopId));
+      await tx.delete(salesAlerts).where(eq(salesAlerts.shopId, session.shopId));
       await tx.delete(saleLines).where(eq(saleLines.shopId, session.shopId));
       await tx.delete(sales).where(eq(sales.shopId, session.shopId));
       await tx.delete(dailyReports).where(eq(dailyReports.shopId, session.shopId));

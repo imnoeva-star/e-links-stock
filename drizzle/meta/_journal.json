@@ -64,6 +64,27 @@
       "when": 1797317368760,
       "tag": "0008_vengeful_ma_gnuci",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797658079901,
+      "tag": "0009_wooden_zarek",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797658353319,
+      "tag": "0010_talented_eternals",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797658402752,
+      "tag": "0011_yummy_warbound",
+      "breakpoints": true
     }
   ]
 }

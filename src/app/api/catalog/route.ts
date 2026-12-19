@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { assertSameOrigin, handleApiError, readJson } from "@/lib/api";
 import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { deviceModelNameKey, normalizeDeviceModelName } from "@/lib/device-model";
 import {
   brands,
   categories,
@@ -63,7 +64,15 @@ export async function GET(request: Request) {
         .orderBy(asc(brands.name), asc(deviceModels.name), asc(categories.name)),
     ]);
 
-    return NextResponse.json({ categories: categoryRows, brands: brandRows, models: modelRows, stock: stockRows });
+    const models = modelRows.map((model) => ({
+      ...model,
+      name: normalizeDeviceModelName(model.brandName, model.name) || model.name,
+    }));
+    const stock = stockRows.map((item) => ({
+      ...item,
+      modelName: normalizeDeviceModelName(item.brandName, item.modelName) || item.modelName,
+    }));
+    return NextResponse.json({ categories: categoryRows, brands: brandRows, models, stock });
   } catch (error) {
     return handleApiError(error, request);
   }
@@ -92,12 +101,28 @@ export async function POST(request: Request) {
       return NextResponse.json({ item: created }, { status: 201 });
     }
     if (input.kind === "model") {
-      const [brand] = await db.select({ id: brands.id }).from(brands)
-        .where(and(eq(brands.id, input.brandId), eq(brands.shopId, shopId), eq(brands.active, true))).limit(1);
-      if (!brand) return NextResponse.json({ error: "Marque introuvable ou inactive." }, { status: 422 });
-      const [created] = await db.insert(deviceModels).values({
-        shopId, brandId: input.brandId, name: input.name,
-      }).returning();
+      const result = await db.transaction(async (tx) => {
+        const [brand] = await tx.select({ id: brands.id, name: brands.name }).from(brands)
+          .where(and(eq(brands.id, input.brandId), eq(brands.shopId, shopId), eq(brands.active, true)))
+          .for("update")
+          .limit(1);
+        if (!brand) return { error: "Marque introuvable ou inactive.", status: 422 as const };
+
+        const name = normalizeDeviceModelName(brand.name, input.name);
+        if (!name) return { error: `Saisissez uniquement le modèle, sans répéter « ${brand.name} ».`, status: 422 as const };
+        const existingModels = await tx.select({ name: deviceModels.name }).from(deviceModels)
+          .where(and(eq(deviceModels.shopId, shopId), eq(deviceModels.brandId, brand.id)));
+        if (existingModels.some((model) => deviceModelNameKey(brand.name, model.name) === deviceModelNameKey(brand.name, name))) {
+          return { error: `Ce modèle existe déjà pour ${brand.name}. Choisissez-le dans la liste ou indiquez un modèle différent.`, status: 409 as const };
+        }
+
+        const [created] = await tx.insert(deviceModels).values({
+          shopId, brandId: brand.id, name,
+        }).returning();
+        return { item: created };
+      });
+      if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
+      const created = result.item;
       await recordPlatformActivity(shopId, "catalogChanges");
       return NextResponse.json({ item: created }, { status: 201 });
     }
@@ -169,17 +194,53 @@ export async function PATCH(request: Request) {
       }).where(and(eq(brands.id, input.id), eq(brands.shopId, scope))).returning();
       updated = row;
     } else if (input.kind === "model") {
-      if (input.brandId) {
-        const [brand] = await db.select({ id: brands.id }).from(brands)
-          .where(and(eq(brands.id, input.brandId), eq(brands.shopId, scope))).limit(1);
-        if (!brand) return NextResponse.json({ error: "Marque introuvable dans cette boutique." }, { status: 422 });
-      }
-      const [row] = await db.update(deviceModels).set({
-        ...(input.brandId !== undefined ? { brandId: input.brandId } : {}),
-        ...(input.name !== undefined ? { name: input.name } : {}),
-        ...(input.active !== undefined ? { active: input.active } : {}),
-      }).where(and(eq(deviceModels.id, input.id), eq(deviceModels.shopId, scope))).returning();
-      updated = row;
+      const result = await db.transaction(async (tx) => {
+        const [current] = await tx.select({
+          id: deviceModels.id,
+          brandId: deviceModels.brandId,
+          name: deviceModels.name,
+        }).from(deviceModels).where(and(
+          eq(deviceModels.id, input.id),
+          eq(deviceModels.shopId, scope),
+        )).for("update").limit(1);
+        if (!current) return { error: "Modèle introuvable dans cette boutique.", status: 404 as const };
+
+        const brandId = input.brandId ?? current.brandId;
+        const [brand] = await tx.select({ id: brands.id, name: brands.name }).from(brands)
+          .where(and(eq(brands.id, brandId), eq(brands.shopId, scope)))
+          .for("update")
+          .limit(1);
+        if (!brand) return { error: "Marque introuvable dans cette boutique.", status: 422 as const };
+
+        const shouldNormalizeName = input.name !== undefined || input.brandId !== undefined;
+        const name = shouldNormalizeName
+          ? normalizeDeviceModelName(brand.name, input.name ?? current.name)
+          : current.name;
+        if (!name) return { error: `Saisissez uniquement le modèle, sans répéter « ${brand.name} ».`, status: 422 as const };
+
+        if (shouldNormalizeName) {
+          const existingModels = await tx.select({
+            id: deviceModels.id,
+            name: deviceModels.name,
+          }).from(deviceModels).where(and(
+            eq(deviceModels.shopId, scope),
+            eq(deviceModels.brandId, brand.id),
+          ));
+          if (existingModels.some((model) => model.id !== current.id &&
+            deviceModelNameKey(brand.name, model.name) === deviceModelNameKey(brand.name, name))) {
+            return { error: `Ce modèle existe déjà pour ${brand.name}. Choisissez-le dans la liste ou indiquez un modèle différent.`, status: 409 as const };
+          }
+        }
+
+        const [row] = await tx.update(deviceModels).set({
+          ...(input.brandId !== undefined ? { brandId: brand.id } : {}),
+          ...(shouldNormalizeName ? { name } : {}),
+          ...(input.active !== undefined ? { active: input.active } : {}),
+        }).where(and(eq(deviceModels.id, current.id), eq(deviceModels.shopId, scope))).returning();
+        return { item: row };
+      });
+      if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
+      updated = result.item;
     } else {
       const [current] = await db.select({
         categoryId: stockItems.categoryId,

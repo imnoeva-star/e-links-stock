@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SHOP_DAILY_REPORT_TIME } from "@/lib/time";
+import { deviceModelNameKey, formatDeviceName, normalizeDeviceModelName } from "@/lib/device-model";
 
 type Session = { userId: string; shopId: string; fullName: string; email: string; role: "admin" | "vendor" };
 type Category = { id: string; name: string; active: boolean };
@@ -13,6 +14,11 @@ type StockItem = {
 };
 type Sale = { id: string; createdAt: string; totalAmount: string; currency: string; sellerName: string; lines: SaleLine[] };
 type SaleLine = { category: string; brand: string; model: string; quantity: number; unitPrice: string | null; lineTotal: string | null; currency: string };
+type SalesAlert = {
+  id: string; saleId: string; sellerName: string; categoryName: string; brandName: string; modelName: string;
+  quantity: number; amount: string | null; currency: string; stockRemaining: number | null; readAt: string | null; createdAt: string;
+};
+type WebPushConfig = { configured: boolean; publicKey: string | null; vapidSubjectConfigured: boolean };
 type Member = { id: string; fullName: string; email: string; role: "admin" | "vendor"; active: boolean };
 type ShopOption = { shopId: string; name: string };
 type Settings = {
@@ -45,11 +51,11 @@ type AnalyticsData = {
   series: Array<{ bucket: string; currency: string; salesCount: number; salesTotal: string }>;
   topItems: Array<{ category: string; brand: string; model: string; currency: string; salesCount: number; unitsSold: number; salesTotal: string }>;
 };
-type Page = "overview" | "sales" | "history" | "stock" | "catalog" | "reports" | "analytics" | "settings";
+type Page = "overview" | "sales" | "history" | "stock" | "catalog" | "reports" | "sales-alerts" | "analytics" | "settings";
 
 function isPage(value: unknown): value is Page {
   return value === "overview" || value === "sales" || value === "history" || value === "stock" ||
-    value === "catalog" || value === "reports" || value === "analytics" || value === "settings";
+    value === "catalog" || value === "reports" || value === "sales-alerts" || value === "analytics" || value === "settings";
 }
 
 const CURRENCIES = [
@@ -103,8 +109,8 @@ function initials(name: string) {
   return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("");
 }
 
-function saleItemMatchKey(item: Pick<StockItem, "brandName" | "modelName">) {
-  return [item.brandName, item.modelName]
+function saleItemMatchKey(item: Pick<StockItem, "brandName" | "modelName" | "categoryName">) {
+  return [item.brandName, item.modelName, item.categoryName]
     .map((value) => value.trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
       .toLocaleLowerCase("fr").replace(/\s+/g, " "))
     .join("::");
@@ -121,7 +127,7 @@ function dateKeyInZone(date: Date, timezone: string) {
   return `${value("year")}-${value("month")}-${value("day")}`;
 }
 
-export default function StockApp() {
+export default function StockApp({ initialPage = "overview" }: { initialPage?: Page }) {
   const introRef = useRef<ELinksIntroElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
@@ -133,7 +139,7 @@ export default function StockApp() {
   const [loginShops, setLoginShops] = useState<ShopOption[]>([]);
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
-  const [page, setPage] = useState<Page>("overview");
+  const [page, setPage] = useState<Page>(initialPage);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [catalog, setCatalog] = useState<CatalogData>({ categories: [], brands: [], models: [], stock: [] });
   const [sales, setSales] = useState<Sale[]>([]);
@@ -143,8 +149,13 @@ export default function StockApp() {
   const [reportDelivery, setReportDelivery] = useState<ReportDelivery | null>(null);
   const [reportTestResponse, setReportTestResponse] = useState<string | null>(null);
   const [reportTestFailed, setReportTestFailed] = useState(false);
+  const [salesAlertUnreadCount, setSalesAlertUnreadCount] = useState(0);
   const [members, setMembers] = useState<Member[]>([]);
   const [filter, setFilter] = useState("");
+  const [saleSearch, setSaleSearch] = useState("");
+  const [saleStep, setSaleStep] = useState<"brand" | "model" | "accessory">("brand");
+  const [saleBrandId, setSaleBrandId] = useState("");
+  const [saleModelId, setSaleModelId] = useState("");
   const [saleItemId, setSaleItemId] = useState("");
   const [saleQuantity, setSaleQuantity] = useState("1");
   const [saleFeedback, setSaleFeedback] = useState<SaleFeedback | null>(null);
@@ -169,7 +180,7 @@ export default function StockApp() {
         eLinksPage: nextPage,
         eLinksHistoryKey: historyKeyRef.current,
         eLinksHistoryIndex: currentIndex + 1,
-      }, "", window.location.href);
+      }, "", nextPage === "sales-alerts" ? "/reports/sales-alerts" : "/");
     }
     setPage(nextPage);
     setMobileMenuOpen(false);
@@ -273,6 +284,16 @@ export default function StockApp() {
   }, [session, loadWorkspace]);
 
   useEffect(() => {
+    setSaleSearch("");
+    setSaleStep("brand");
+    setSaleBrandId("");
+    setSaleModelId("");
+    setSaleItemId("");
+    setSaleQuantity("1");
+    setSaleFeedback(null);
+  }, [session?.shopId]);
+
+  useEffect(() => {
     if (page !== "reports" || !session || session.role !== "admin") return;
     let active = true;
     let requestPending = false;
@@ -302,6 +323,27 @@ export default function StockApp() {
       active = false;
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [page, session, showError]);
+
+  useEffect(() => {
+    if (!session || session.role !== "admin") return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const result = await api<{ unreadCount: number }>("/api/sales/alerts?summary=1");
+        if (active) setSalesAlertUnreadCount(result.unreadCount);
+      } catch (error) {
+        if (active) showError(error);
+      }
+    };
+    void refresh();
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refresh();
+    }, 30000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
     };
   }, [page, session, showError]);
 
@@ -387,19 +429,24 @@ export default function StockApp() {
     return activeStock.filter((item) =>
       `${item.brandName} ${item.modelName} ${item.categoryName}`.toLocaleLowerCase("fr").includes(query));
   }, [activeStock, filter]);
-  const groupedSaleItems = useMemo(() => {
-    const groups = new Map<string, StockItem[]>();
-    const availableItems = filteredStock.filter((item) => item.quantity > 0 && item.unitPrice !== null).sort((a, b) =>
-      a.categoryName.localeCompare(b.categoryName, "fr") ||
-      a.brandName.localeCompare(b.brandName, "fr") ||
-      a.modelName.localeCompare(b.modelName, "fr"));
-    for (const item of availableItems) {
-      const group = groups.get(item.categoryName) ?? [];
-      group.push(item);
-      groups.set(item.categoryName, group);
-    }
-    return Array.from(groups.entries());
-  }, [filteredStock]);
+  const saleBrands = useMemo(() => [...catalog.brands]
+    .filter((brand) => brand.active)
+    .sort((a, b) => a.name.localeCompare(b.name, "fr")), [catalog.brands]);
+  const selectedSaleBrand = saleBrands.find((brand) => brand.id === saleBrandId);
+  const saleModels = useMemo(() => catalog.models
+    .filter((model) => model.active && model.brandId === saleBrandId)
+    .sort((a, b) => a.name.localeCompare(b.name, "fr")), [catalog.models, saleBrandId]);
+  const selectedSaleModel = saleModels.find((model) => model.id === saleModelId);
+  const saleModelStock = useMemo(() => activeStock
+    .filter((item) => item.modelId === saleModelId)
+    .sort((a, b) => a.categoryName.localeCompare(b.categoryName, "fr") ||
+      a.currency.localeCompare(b.currency) ||
+      Number(a.unitPrice ?? 0) - Number(b.unitPrice ?? 0)), [activeStock, saleModelId]);
+  const saleSearchQuery = saleSearch.trim().toLocaleLowerCase("fr");
+  const visibleSaleBrands = saleBrands.filter((brand) => brand.name.toLocaleLowerCase("fr").includes(saleSearchQuery));
+  const visibleSaleModels = saleModels.filter((model) => model.name.toLocaleLowerCase("fr").includes(saleSearchQuery));
+  const visibleSaleAccessories = saleModelStock.filter((item) =>
+    `${item.categoryName} ${item.currency}`.toLocaleLowerCase("fr").includes(saleSearchQuery));
   const similarSaleItemIds = useMemo(() => {
     const counts = new Map<string, number>();
     for (const item of activeStock) {
@@ -634,7 +681,7 @@ export default function StockApp() {
       const stockRemaining = result.stockRemaining;
       setSaleFeedback({
         status: "success",
-        text: `${result.duplicate ? "Vente déjà enregistrée" : "Vente enregistrée"} : ${soldQuantity} × ${soldItem.brandName} ${soldItem.modelName} · ${soldItem.categoryName} · ${money(total, soldItem.currency)} · ${typeof stockRemaining === "number" ? `stock restant : ${stockRemaining}.` : "stock à actualiser."}`,
+        text: `${result.duplicate ? "Vente déjà enregistrée" : "Vente enregistrée"} : ${soldQuantity} × ${formatDeviceName(soldItem.brandName, soldItem.modelName)} · ${soldItem.categoryName} · ${money(total, soldItem.currency)} · ${typeof stockRemaining === "number" ? `stock restant : ${stockRemaining}.` : "stock à actualiser."}`,
       });
       if (typeof stockRemaining === "number") {
         setCatalog((current) => ({
@@ -646,7 +693,10 @@ export default function StockApp() {
       }
       setSaleItemId("");
       setSaleQuantity("1");
-      setFilter("");
+      setSaleSearch("");
+      setSaleStep("brand");
+      setSaleBrandId("");
+      setSaleModelId("");
       void loadWorkspace();
     } catch (error) {
       setSaleFeedback({
@@ -808,6 +858,7 @@ export default function StockApp() {
     { id: "stock", label: "Stock", icon: "▦" },
     { id: "catalog", label: "Catalogue", icon: "◇", admin: true },
     { id: "reports", label: "Rapports", icon: "▤", admin: true },
+    { id: "sales-alerts", label: "Alertes de vente", icon: "♧", admin: true },
     { id: "analytics", label: "Bilan", icon: "▥", admin: true },
     { id: "settings", label: "Paramètres", icon: "⚙", admin: true },
   ];
@@ -853,6 +904,7 @@ export default function StockApp() {
             <button key={item.id} className={`nav-link ${page === item.id ? "is-active" : ""}`} aria-current={page === item.id ? "page" : undefined} onClick={() => navigateTo(item.id)}>
               <span className="nav-icon">{item.icon}</span>{item.label}
               {item.id === "stock" && lowStock.length > 0 && <span className="nav-count">{lowStock.length}</span>}
+              {item.id === "sales-alerts" && salesAlertUnreadCount > 0 && <span className="nav-count">{salesAlertUnreadCount > 99 ? "99+" : salesAlertUnreadCount}</span>}
             </button>
           ))}
         </nav>
@@ -907,49 +959,111 @@ export default function StockApp() {
                     <strong>{saleFeedback.status === "saving" ? "Enregistrement…" : saleFeedback.status === "success" ? "Vente confirmée" : "Vente non enregistrée"}</strong>
                     <span>{saleFeedback.text}</span>
                   </p>}
-                  <label>Rechercher un article<input value={filter} onChange={(event) => {
-                    setFilter(event.target.value);
+                  <div className="sale-stepper" aria-label="Étapes de sélection">
+                    {(["brand", "model", "accessory"] as const).map((step, index) => {
+                      const completed = index === 0 ? Boolean(selectedSaleBrand) : index === 1 ? Boolean(selectedSaleModel) : Boolean(selectedSaleItem);
+                      const current = saleStep === step;
+                      return <span className={`sale-step${current ? " is-current" : ""}${completed ? " is-complete" : ""}`} key={step}>
+                        <i>{completed && !current ? "✓" : index + 1}</i>{step === "brand" ? "Marque" : step === "model" ? "Modèle" : "Accessoire"}
+                      </span>;
+                    })}
+                  </div>
+                  {selectedSaleBrand && <p className="sale-selection-context">
+                    {saleStep === "model" ? `Marque sélectionnée · ${selectedSaleBrand.name}` :
+                      saleStep === "accessory" ? `${selectedSaleBrand.name} · ${selectedSaleModel?.name ?? ""}` : ""}
+                  </p>}
+                  {saleStep !== "brand" && <button type="button" className="sale-picker-back" onClick={() => {
+                    setSaleSearch("");
                     setSaleItemId("");
                     setSaleQuantity("1");
-                    setSaleFeedback(null);
-                  }} placeholder="Type, marque ou modèle…" /></label>
-                  <fieldset className="sale-item-picker">
-                    <legend>Choisir un article en stock</legend>
-                    {groupedSaleItems.length ? <div className="sale-item-list">
-                      {groupedSaleItems.map(([category, items]) => (
-                        <div className="sale-item-group" key={category}>
-                          <h4 className="sale-item-group-title">{category}<span>{items.length} article(s)</span></h4>
-                          <div className="sale-item-options">
-                            {items.map((item) => (
-                              <label className={`sale-item-option${saleItemId === item.id ? " is-selected" : ""}`} key={item.id}>
-                                <input
-                                  type="radio"
-                                  name="stockItemId"
-                                  value={item.id}
-                                  required
-                                  checked={saleItemId === item.id}
-                                  onChange={() => {
-                                    setSaleItemId(item.id);
-                                    setSaleQuantity("1");
-                                    setSaleFeedback(null);
-                                  }}
-                                />
-                                <span className="sale-item-option-copy">
-                                  <span className="sale-item-option-type">Type / accessoire · {item.categoryName}</span>
-                                  <span className="sale-item-option-name"><strong>{item.brandName}</strong><span>{item.modelName}</span></span>
-                                  <span className="sale-item-option-price">Prix unitaire · {money(item.unitPrice, item.currency)}</span>
-                                  {similarSaleItemIds.has(item.id) && <span className="sale-item-ambiguity">Fiches similaires — vérifier type et devise</span>}
-                                </span>
-                                <span className="sale-item-option-stock"><strong>{item.quantity}</strong><span>en stock</span></span>
-                              </label>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div> : <p className="field-hint">
-                      {filter.trim() ? "Aucun article ne correspond à cette recherche." : "Aucun article disponible avec un stock positif et un prix défini."}
-                    </p>}
-                  </fieldset>
+                    setSaleStep(saleStep === "accessory" ? "model" : "brand");
+                    if (saleStep === "model") {
+                      setSaleBrandId("");
+                      setSaleModelId("");
+                    }
+                  }}>← Retour aux {saleStep === "accessory" ? "modèles" : "marques"}</button>}
+                  <label className="sale-search-label">
+                    {saleStep === "brand" ? "Rechercher une marque" : saleStep === "model" ? "Rechercher un modèle" : "Rechercher un type d’accessoire"}
+                    <input
+                      type="search"
+                      value={saleSearch}
+                      onChange={(event) => setSaleSearch(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") event.preventDefault();
+                      }}
+                      placeholder={saleStep === "brand" ? "Ex. Samsung, Google…" : saleStep === "model" ? "Ex. Galaxy S10, Pixel…" : "Ex. Écran, câble, connecteur…"}
+                    />
+                  </label>
+                  <div className="sale-picker-list" aria-live="polite">
+                    {saleStep === "brand" && (visibleSaleBrands.length ? <div className="sale-choice-grid">
+                      {visibleSaleBrands.map((brand) => {
+                        const modelIds = new Set(catalog.models.filter((model) => model.active && model.brandId === brand.id).map((model) => model.id));
+                        const availableUnits = activeStock.filter((item) => modelIds.has(item.modelId) && item.quantity > 0 && item.unitPrice !== null)
+                          .reduce((sum, item) => sum + item.quantity, 0);
+                        return <button type="button" className="sale-choice-card sale-brand-card" key={brand.id} onClick={() => {
+                          setSaleBrandId(brand.id);
+                          setSaleModelId("");
+                          setSaleItemId("");
+                          setSaleQuantity("1");
+                          setSaleSearch("");
+                          setSaleFeedback(null);
+                          setSaleStep("model");
+                        }}>
+                          <span className="sale-choice-icon" aria-hidden="true">{brand.name.trim().charAt(0).toLocaleUpperCase("fr")}</span>
+                          <span className="sale-choice-copy"><strong>{brand.name}</strong><small>{catalog.models.filter((model) => model.active && model.brandId === brand.id).length} modèle(s)</small></span>
+                          <span className={`sale-choice-count${availableUnits ? "" : " is-empty"}`}>{availableUnits ? `${availableUnits} en stock` : "Indisponible"}</span>
+                          <span className="sale-choice-arrow" aria-hidden="true">›</span>
+                        </button>;
+                      })}
+                    </div> : <p className="sale-picker-empty">{saleSearch ? "Aucune marque ne correspond à cette recherche." : "Aucune marque active n’est enregistrée dans le catalogue."}</p>)}
+                    {saleStep === "model" && (visibleSaleModels.length ? <div className="sale-choice-grid">
+                      {visibleSaleModels.map((model) => {
+                        const modelItems = activeStock.filter((item) => item.modelId === model.id);
+                        const availableItems = modelItems.filter((item) => item.quantity > 0 && item.unitPrice !== null);
+                        const availableUnits = availableItems.reduce((sum, item) => sum + item.quantity, 0);
+                        return <button type="button" className="sale-choice-card sale-model-card" key={model.id} onClick={() => {
+                          setSaleModelId(model.id);
+                          setSaleItemId("");
+                          setSaleQuantity("1");
+                          setSaleSearch("");
+                          setSaleFeedback(null);
+                          setSaleStep("accessory");
+                        }}>
+                          <span className="sale-choice-copy"><strong>{model.name}</strong><small>{modelItems.length} type(s) d’accessoire configuré(s)</small></span>
+                          <span className={`sale-choice-count${availableUnits ? "" : " is-empty"}`}>{availableUnits ? `${availableUnits} en stock` : "Indisponible"}</span>
+                          <span className="sale-choice-arrow" aria-hidden="true">›</span>
+                        </button>;
+                      })}
+                    </div> : <p className="sale-picker-empty">{saleSearch ? "Aucun modèle ne correspond à cette recherche." : "Aucun modèle actif n’est enregistré pour cette marque."}</p>)}
+                    {saleStep === "accessory" && (visibleSaleAccessories.length ? <div className="sale-accessory-list">
+                      {visibleSaleAccessories.map((item) => {
+                        const unavailable = item.quantity <= 0 || item.unitPrice === null;
+                        return <button
+                          type="button"
+                          className={`sale-accessory-option${saleItemId === item.id ? " is-selected" : ""}`}
+                          key={item.id}
+                          disabled={unavailable}
+                          aria-pressed={saleItemId === item.id}
+                          onClick={() => {
+                            setSaleItemId(item.id);
+                            setSaleQuantity("1");
+                            setSaleFeedback(null);
+                          }}
+                        >
+                          <span className="sale-accessory-copy">
+                            <strong>{item.categoryName}</strong>
+                            <small>{selectedSaleBrand?.name} · {selectedSaleModel?.name}</small>
+                            {item.unitPrice === null
+                              ? <small className="sale-accessory-warning">Prix non défini — vente impossible</small>
+                              : <small>Prix unitaire · {money(item.unitPrice, item.currency)}</small>}
+                            {similarSaleItemIds.has(item.id) && <small className="sale-item-ambiguity">Plusieurs fiches similaires — vérifiez le prix et la devise</small>}
+                          </span>
+                          <span className={`sale-item-option-stock${item.quantity === 0 ? " is-empty" : ""}`}><strong>{item.quantity}</strong><span>en stock</span></span>
+                          <span className="sale-accessory-check" aria-hidden="true">{saleItemId === item.id ? "✓" : "＋"}</span>
+                        </button>;
+                      })}
+                    </div> : <p className="sale-picker-empty">{saleSearch ? "Aucun type d’accessoire ne correspond à cette recherche." : "Aucune fiche de stock n’est configurée pour ce modèle."}</p>)}
+                  </div>
                   {selectedSaleItem && <div className="sale-selected-item">
                     <div className="sale-selected-heading"><span>Article sélectionné</span><strong>{selectedSaleItem.brandName} · {selectedSaleItem.modelName}</strong></div>
                     <div><span>Type / accessoire</span><strong>{selectedSaleItem.categoryName}</strong></div>
@@ -1027,7 +1141,15 @@ export default function StockApp() {
           </section>}
 
           {page === "reports" && <section className="page-section">
-            <PageHeading eyebrow="ANALYSE" title="Rapports & alertes" subtitle="Les données de cette page s’actualisent automatiquement. Telegram signale chaque vente immédiatement et envoie chaque jour à 20 h le rapport complet de cette boutique." />
+            <PageHeading
+              eyebrow="ANALYSE"
+              title="Rapports & alertes"
+              subtitle="Les données de cette page s’actualisent automatiquement. Telegram signale chaque vente immédiatement et envoie chaque jour à 20 h le rapport complet de cette boutique."
+              action={<button className="button button-secondary sales-alerts-link" onClick={() => navigateTo("sales-alerts")}>
+                Alertes de vente
+                {salesAlertUnreadCount > 0 && <span className="sales-alert-badge" aria-label={`${salesAlertUnreadCount} alertes non lues`}>{salesAlertUnreadCount > 99 ? "99+" : salesAlertUnreadCount}</span>}
+              </button>}
+            />
             <div className="report-kpis">
               <Metric label="Ventes aujourd’hui" value={report?.salesCount ?? 0} detail={report?.reportDate ?? "Journée en cours"} icon="◉" />
               <Metric label="Montant des ventes" value={formatReportTotals(report, settings?.currency ?? "CDF")} detail="Par devise · journée en cours" icon="◈" />
@@ -1046,14 +1168,14 @@ export default function StockApp() {
             {report ? <div className="report-grid">
               <div className="panel"><div className="panel-heading"><div><h3>Détail des ventes</h3><p>Par modèle, accessoire et devise · {report.reportDate}</p></div></div><SalesDetail lines={reportSalesDetail} currency={report.currency} /></div>
               <div className="panel"><div className="panel-heading"><div><h3>Situation des stocks</h3><p>Départ, entrées et disponible actuel</p></div></div>
-                <div className="report-stock-list">{reportStock.map((item, index) => <div className="report-stock-row" key={`${item.id}-${index}`}><div><strong>{item.brand} {item.model}</strong><small>{item.category}</small></div><div className="report-stock-numbers"><span>Départ <b>{item.startOfDay}</b></span><span>Ajout <b>+{item.addedToday}</b></span><span>Actuel <b className={item.quantity <= item.threshold ? "text-warning" : ""}>{item.quantity}</b></span></div></div>)}</div>
+                <div className="report-stock-list">{reportStock.map((item, index) => <div className="report-stock-row" key={`${item.id}-${index}`}><div><strong>{formatDeviceName(item.brand, item.model)}</strong><small>{item.category}</small></div><div className="report-stock-numbers"><span>Départ <b>{item.startOfDay}</b></span><span>Ajout <b>+{item.addedToday}</b></span><span>Actuel <b className={item.quantity <= item.threshold ? "text-warning" : ""}>{item.quantity}</b></span></div></div>)}</div>
               </div>
               <div className="panel"><div className="panel-heading"><div><h3>Autres mouvements</h3><p>Réapprovisionnements, stocks initiaux et ajustements</p></div></div>
                 <div className="report-stock-list">{report.stockActivities.length ? report.stockActivities.map((activity, index) => {
                   const label = activity.type === "restock"
                     ? "Réapprovisionnement"
                     : activity.type === "opening" ? "Stock initial" : "Ajustement";
-                  const itemName = [activity.brand, activity.model].filter(Boolean).join(" ");
+                  const itemName = formatDeviceName(activity.brand ?? "", activity.model ?? "");
                   const delta = activity.quantityDelta > 0 ? `+${activity.quantityDelta}` : String(activity.quantityDelta);
                   return <div className="report-stock-row" key={`${activity.type}-${itemName}-${activity.category}-${index}`}>
                     <div><strong>{label}</strong><small>{itemName || "Article non associé"}{activity.category ? ` · ${activity.category}` : ""} · {activity.eventCount} opération(s)</small></div>
@@ -1063,6 +1185,16 @@ export default function StockApp() {
               </div>
             </div> : <div className="empty-panel"><span className="empty-icon">▤</span><h3>En attente du rapport automatique</h3><p>Aucun rapport n’a encore été enregistré. La génération est prévue chaque jour à {SHOP_DAILY_REPORT_TIME} ({settings?.timezone ?? "fuseau horaire de la boutique"}). Le résultat apparaîtra ici après le prochain passage de l’ordonnanceur.</p></div>}
           </section>}
+
+          {page === "sales-alerts" && (session.role === "admin"
+            ? <SalesAlertsView
+              timezone={shopTimezone}
+              telegramConfigured={Boolean(settings?.telegramChatId)}
+              telegramDelivery={settings?.telegramDelivery ?? null}
+              unreadCount={salesAlertUnreadCount}
+              onUnreadCount={setSalesAlertUnreadCount}
+            />
+            : <section className="page-section"><div className="empty-panel"><h3>Accès réservé à l’Admin</h3><p>Les alertes de vente sont disponibles depuis les Rapports de la boutique.</p></div></section>)}
 
           {page === "analytics" && session.role === "admin" && <AnalyticsView
             initialDate={todayKey}
@@ -1206,6 +1338,246 @@ function readSettings(event: FormEvent<HTMLFormElement>) {
   };
 }
 
+function urlBase64ToUint8Array(base64: string) {
+  const padding = "=".repeat((4 - base64.length % 4) % 4);
+  const raw = window.atob((base64 + padding).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, (character) => character.charCodeAt(0));
+}
+
+function SalesAlertsView({
+  timezone,
+  telegramConfigured,
+  telegramDelivery,
+  unreadCount,
+  onUnreadCount,
+}: {
+  timezone: string;
+  telegramConfigured: boolean;
+  telegramDelivery: Settings["telegramDelivery"];
+  unreadCount: number;
+  onUnreadCount: (count: number) => void;
+}) {
+  const [alerts, setAlerts] = useState<SalesAlert[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [period, setPeriod] = useState<"today" | "7d">("7d");
+  const [search, setSearch] = useState("");
+  const [pushConfig, setPushConfig] = useState<WebPushConfig | null>(null);
+  const [pushSubscription, setPushSubscription] = useState<PushSubscription | null>(null);
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | "unsupported">("default");
+  const [pushError, setPushError] = useState<string | null>(null);
+  const [pushWorking, setPushWorking] = useState(false);
+  const [markingRead, setMarkingRead] = useState(false);
+  const [highlightedAlertId, setHighlightedAlertId] = useState<string | null>(null);
+
+  const refreshAlerts = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const result = await api<{ alerts: SalesAlert[]; unreadCount: number }>("/api/sales/alerts");
+      setAlerts(result.alerts);
+      onUnreadCount(result.unreadCount);
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "Impossible de charger les alertes.");
+    } finally {
+      setLoading(false);
+    }
+  }, [onUnreadCount]);
+
+  useEffect(() => {
+    void refreshAlerts();
+    const alertId = new URLSearchParams(window.location.search).get("alertId");
+    if (alertId) setHighlightedAlertId(alertId);
+
+    let active = true;
+    const loadPushState = async () => {
+      const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+      if (!supported) {
+        setNotificationPermission("unsupported");
+        return;
+      }
+      setNotificationPermission(Notification.permission);
+      try {
+        const config = await api<WebPushConfig>("/api/push/subscriptions");
+        if (!active) return;
+        setPushConfig(config);
+        const registration = await navigator.serviceWorker.ready;
+        const subscription = await registration.pushManager.getSubscription();
+        if (!active) return;
+        setPushSubscription(subscription);
+        if (subscription && config.configured) {
+          const serialized = subscription.toJSON();
+          if (serialized.endpoint && serialized.keys?.p256dh && serialized.keys.auth) {
+            await api("/api/push/subscriptions", "POST", {
+              endpoint: serialized.endpoint,
+              keys: serialized.keys,
+            });
+          }
+        }
+      } catch (error) {
+        if (active) setPushError(error instanceof Error ? error.message : "Impossible de vérifier les notifications Web Push.");
+      }
+    };
+    void loadPushState();
+    return () => { active = false; };
+  }, [refreshAlerts]);
+
+  useEffect(() => {
+    if (loading || !highlightedAlertId) return;
+    window.requestAnimationFrame(() => {
+      document.getElementById(`sale-alert-${highlightedAlertId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }, [alerts, highlightedAlertId, loading]);
+
+  const todayKey = dateKeyInZone(new Date(), timezone);
+  const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const searchQuery = search.trim().toLocaleLowerCase("fr");
+  const visibleAlerts = alerts.filter((alert) => {
+    if (period === "today" && dateKeyInZone(new Date(alert.createdAt), timezone) !== todayKey) return false;
+    if (period === "7d" && new Date(alert.createdAt).getTime() < sevenDaysAgo) return false;
+    return !searchQuery || `${alert.brandName} ${alert.modelName} ${alert.categoryName}`
+      .toLocaleLowerCase("fr").includes(searchQuery);
+  });
+
+  async function enablePush() {
+    if (!pushConfig?.configured || !pushConfig.publicKey) return;
+    setPushWorking(true);
+    setPushError(null);
+    try {
+      const permission = await Notification.requestPermission();
+      setNotificationPermission(permission);
+      if (permission !== "granted") {
+        if (permission === "denied") setPushError("Les notifications sont bloquées. Autorisez-les dans les réglages du navigateur.");
+        return;
+      }
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(pushConfig.publicKey),
+      });
+      const serialized = subscription.toJSON();
+      if (!serialized.endpoint || !serialized.keys?.p256dh || !serialized.keys.auth) {
+        throw new Error("Le navigateur n’a pas fourni les clés nécessaires à l’abonnement.");
+      }
+      await api("/api/push/subscriptions", "POST", {
+        endpoint: serialized.endpoint,
+        keys: serialized.keys,
+      });
+      setPushSubscription(subscription);
+    } catch (error) {
+      setPushError(error instanceof Error ? error.message : "Impossible d’activer les notifications Web Push.");
+    } finally {
+      setPushWorking(false);
+    }
+  }
+
+  async function disablePush() {
+    if (!pushSubscription) return;
+    setPushWorking(true);
+    setPushError(null);
+    try {
+      await api("/api/push/subscriptions", "DELETE", { endpoint: pushSubscription.endpoint });
+      await pushSubscription.unsubscribe();
+      setPushSubscription(null);
+    } catch (error) {
+      setPushError(error instanceof Error ? error.message : "Impossible de désactiver les notifications Web Push.");
+    } finally {
+      setPushWorking(false);
+    }
+  }
+
+  async function markAllAsRead() {
+    setMarkingRead(true);
+    setLoadError(null);
+    try {
+      await api("/api/sales/alerts", "PATCH", {});
+      const readAt = new Date().toISOString();
+      setAlerts((current) => current.map((alert) => alert.readAt ? alert : { ...alert, readAt }));
+      onUnreadCount(0);
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "Impossible de marquer les alertes comme lues.");
+    } finally {
+      setMarkingRead(false);
+    }
+  }
+
+  const pushStatus = notificationPermission === "unsupported"
+    ? "Les notifications push ne sont pas prises en charge par ce navigateur."
+    : !pushConfig?.configured
+      ? "Web Push doit être configuré côté serveur avec les clés VAPID."
+      : pushSubscription
+        ? "Les alertes de vente sont activées sur cet appareil."
+        : notificationPermission === "denied"
+          ? "Les notifications sont bloquées dans les réglages de cet appareil."
+          : "Activez les notifications pour être averti dès qu’une vente est enregistrée.";
+
+  return <section className="page-section">
+    <PageHeading eyebrow="SUIVI DES VENTES" title="Alertes de vente" subtitle="Historique des ventes de la boutique, avec le stock restant après chaque transaction." />
+    <div className="sales-alert-status-grid">
+      <section className="panel sales-alert-status">
+        <div className="panel-heading"><div><h3>Notifications sur cet appareil</h3><p>{pushStatus}</p></div><span className={`push-status-indicator${pushSubscription ? " is-active" : ""}`} aria-hidden="true">●</span></div>
+        {!pushConfig?.configured && notificationPermission !== "unsupported" && <p className="field-hint">Ajoutez VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY et VAPID_SUBJECT dans l’environnement Render pour activer Web Push.</p>}
+        {pushSubscription
+          ? <button className="button button-secondary" disabled={pushWorking} onClick={() => void disablePush()}>{pushWorking ? "Désactivation…" : "Désactiver sur cet appareil"}</button>
+          : <button className="button button-primary" disabled={pushWorking || notificationPermission === "unsupported" || !pushConfig?.configured || notificationPermission === "denied"} onClick={() => void enablePush()}>
+            {pushWorking ? "Activation…" : "Activer les alertes sur cet appareil"}
+          </button>}
+        {pushError && <p className="telegram-status telegram-status-error" role="status">{pushError}</p>}
+      </section>
+      <section className="panel sales-alert-status">
+        <div className="panel-heading"><div><h3>Telegram · optionnel</h3><p>{telegramConfigured ? "Les notifications Telegram de la boutique restent actives." : "Aucun Chat ID Telegram n’est configuré pour cette boutique."}</p></div><span className={`push-status-indicator${telegramConfigured ? " is-active" : ""}`} aria-hidden="true">●</span></div>
+        {telegramDelivery && <p className={`telegram-status ${telegramDelivery.status === "failed" ? "telegram-status-error" : telegramDelivery.status === "sent" ? "telegram-status-sent" : "telegram-status-muted"}`}>
+          {telegramDelivery.status === "failed" ? `Dernier envoi échoué : ${telegramDelivery.lastError ?? "consultez les journaux serveur."}` :
+            telegramDelivery.status === "sent" ? "Dernière notification Telegram envoyée." : "Notification Telegram en attente d’envoi."}
+        </p>}
+      </section>
+    </div>
+    <section className="panel sales-alert-history">
+      <div className="panel-heading sales-alert-history-heading">
+        <div><h3>Historique récent</h3><p>{unreadCount} alerte(s) non lue(s) · heures selon le fuseau de la boutique</p></div>
+        <div className="sales-alert-actions">
+          <button type="button" className="button button-secondary" onClick={() => void refreshAlerts()} disabled={loading}>Actualiser</button>
+          <button type="button" className="button button-secondary" onClick={() => void markAllAsRead()} disabled={!unreadCount || markingRead}>{markingRead ? "Mise à jour…" : "Tout marquer comme lu"}</button>
+        </div>
+      </div>
+      <div className="sales-alert-filters">
+        <div className="sales-alert-period" role="group" aria-label="Période des alertes">
+          <button type="button" className={period === "today" ? "is-selected" : ""} aria-pressed={period === "today"} onClick={() => setPeriod("today")}>Aujourd’hui</button>
+          <button type="button" className={period === "7d" ? "is-selected" : ""} aria-pressed={period === "7d"} onClick={() => setPeriod("7d")}>7 derniers jours</button>
+        </div>
+        <label className="search-field sales-alert-search"><span aria-hidden="true">⌕</span><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Rechercher un article…" /></label>
+      </div>
+      {loadError && <p className="telegram-status telegram-status-error" role="alert">{loadError}</p>}
+      {loading ? <div className="inline-empty"><strong>Chargement des alertes…</strong></div>
+        : visibleAlerts.length ? <div className="sales-alert-list">
+          {visibleAlerts.map((alert) => {
+            const unread = !alert.readAt;
+            const highlighted = alert.id === highlightedAlertId;
+            return <article
+              id={`sale-alert-${alert.id}`}
+              className={`sales-alert-card${unread ? " is-unread" : ""}${highlighted ? " is-highlighted" : ""}`}
+              key={alert.id}
+            >
+              <span className="sales-alert-indicator" aria-hidden="true">{unread ? "●" : "✓"}</span>
+              <div className="sales-alert-main">
+                <div className="sales-alert-title"><strong>{formatDeviceName(alert.brandName, alert.modelName)}</strong>{unread && <span className="sales-alert-unread-label">Non lue</span>}</div>
+                <p>{alert.categoryName} · {alert.quantity} unité(s) vendue(s)</p>
+                <small>Vendeur : {alert.sellerName} · {new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: timezone }).format(new Date(alert.createdAt))}</small>
+              </div>
+              <div className="sales-alert-values">
+                <strong>{money(alert.amount, alert.currency)}</strong>
+                <small>Stock restant : {alert.stockRemaining ?? "inconnu"}</small>
+              </div>
+            </article>;
+          })}
+        </div> : <div className="daily-sales-empty">
+          <strong>{alerts.length ? "Aucune alerte pour ces filtres" : "Aucune vente récente"}</strong>
+          <span>{alerts.length ? "Modifiez la période ou la recherche pour afficher d’autres ventes." : "Les ventes enregistrées apparaîtront ici."}</span>
+        </div>}
+    </section>
+  </section>;
+}
+
 function PageHeading({ eyebrow, title, subtitle, action }: { eyebrow: string; title: string; subtitle: string; action?: React.ReactNode }) {
   return <div className="page-heading"><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1><p className="page-subtitle">{subtitle}</p></div>{action && <div className="heading-action">{action}</div>}</div>;
 }
@@ -1323,7 +1695,7 @@ function SalesChart({ sales, currency, pricesEnabled, timezone }: { sales: Sale[
       {selectedDay.sales.length ? <div className="chart-sale-list">
         {selectedDay.sales.map((sale) => <div className="chart-sale-row" key={sale.id}>
           <time dateTime={sale.createdAt}>{new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: timezone }).format(new Date(sale.createdAt))}</time>
-          <div><strong>{Array.isArray(sale.lines) ? sale.lines.map((line) => `${line.brand} ${line.model} · ${line.category} ×${line.quantity}`).join("  ·  ") : "Détail indisponible"}</strong><small>{sale.sellerName}</small></div>
+          <div><strong>{Array.isArray(sale.lines) ? sale.lines.map((line) => `${formatDeviceName(line.brand, line.model)} · ${line.category} ×${line.quantity}`).join("  ·  ") : "Détail indisponible"}</strong><small>{sale.sellerName}</small></div>
           <b>{pricesEnabled ? money(sale.totalAmount, currency) : "—"}</b>
         </div>)}
       </div> : <p className="chart-no-sales">Aucune vente enregistrée pour cette journée.</p>}
@@ -1343,13 +1715,13 @@ function SalesTable({ sales, pricesEnabled, compact = false, timezone }: {
   };
   return <>
     <div className="table-scroll sales-desktop"><table className="data-table"><thead><tr><th>Référence</th><th>Vendeur</th><th>Date</th><th>Articles</th><th className="align-right">Montant</th></tr></thead><tbody>
-    {sales.map((sale) => <tr key={sale.id}><td><span className="sale-ref">#{sale.id.slice(0, 8).toUpperCase()}</span></td><td>{sale.sellerName}</td><td>{new Intl.DateTimeFormat("fr-FR", dateOptions).format(new Date(sale.createdAt))}</td><td>{Array.isArray(sale.lines) ? sale.lines.map((line) => `${line.brand} ${line.model} · ${line.category} ×${line.quantity}`).join(", ") : "—"}</td><td className="align-right amount-cell">{pricesEnabled ? money(sale.totalAmount, sale.currency) : "—"}</td></tr>)}
+    {sales.map((sale) => <tr key={sale.id}><td><span className="sale-ref">#{sale.id.slice(0, 8).toUpperCase()}</span></td><td>{sale.sellerName}</td><td>{new Intl.DateTimeFormat("fr-FR", dateOptions).format(new Date(sale.createdAt))}</td><td>{Array.isArray(sale.lines) ? sale.lines.map((line) => `${formatDeviceName(line.brand, line.model)} · ${line.category} ×${line.quantity}`).join(", ") : "—"}</td><td className="align-right amount-cell">{pricesEnabled ? money(sale.totalAmount, sale.currency) : "—"}</td></tr>)}
     </tbody></table>{!sales.length && !compact && <div className="table-empty">Aucune vente dans la période sélectionnée.</div>}</div>
     <div className={`sales-mobile-list ${compact ? "is-compact" : ""}`}>
       {sales.map((sale) => <article className="sale-card" key={sale.id}>
         <div className="sale-card-heading"><span className="sale-ref">#{sale.id.slice(0, 8).toUpperCase()}</span><strong>{pricesEnabled ? money(sale.totalAmount, sale.currency) : "—"}</strong></div>
         <div className="sale-card-lines">{Array.isArray(sale.lines) && sale.lines.length
-          ? sale.lines.map((line, index) => <p key={`${line.brand}-${line.model}-${line.category}-${index}`}><strong>{line.brand} {line.model}</strong><span>{line.category} · ×{line.quantity}</span></p>)
+          ? sale.lines.map((line, index) => <p key={`${line.brand}-${line.model}-${line.category}-${index}`}><strong>{formatDeviceName(line.brand, line.model)}</strong><span>{line.category} · ×{line.quantity}</span></p>)
           : <p>Articles indisponibles</p>}</div>
         <div className="sale-card-meta"><span>{sale.sellerName}</span><time dateTime={sale.createdAt}>{new Intl.DateTimeFormat("fr-FR", dateOptions).format(new Date(sale.createdAt))}</time></div>
       </article>)}
@@ -1398,10 +1770,16 @@ function CatalogManager({ catalog, working, submit, toggle, deleteItem, rename, 
   const activeCategories = catalog.categories.filter((item) => item.active);
   const activeModels = catalog.models.filter((item) => item.active);
   const [selectedBrandId, setSelectedBrandId] = useState<string | null>(null);
+  const [newModelName, setNewModelName] = useState("");
   const selectedBrand = catalog.brands.find((item) => item.id === selectedBrandId);
+
+  useEffect(() => setNewModelName(""), [selectedBrandId]);
 
   if (selectedBrand) {
     const brandModels = catalog.models.filter((item) => item.brandId === selectedBrand.id);
+    const normalizedModelDraft = normalizeDeviceModelName(selectedBrand.name, newModelName);
+    const duplicateModelDraft = Boolean(normalizedModelDraft) && brandModels.some((model) =>
+      deviceModelNameKey(selectedBrand.name, model.name) === deviceModelNameKey(selectedBrand.name, normalizedModelDraft));
     const brandModelIds = new Set(brandModels.map((item) => item.id));
     const brandStock = catalog.stock.filter((item) => brandModelIds.has(item.modelId));
     return <section className="catalog-brand-page">
@@ -1413,7 +1791,7 @@ function CatalogManager({ catalog, working, submit, toggle, deleteItem, rename, 
       {!selectedBrand.active && <p className="catalog-brand-inactive">Cette marque est désactivée. Ses modèles et fiches restent visibles, mais ne peuvent pas être ajoutés aux ventes.</p>}
       <div className="catalog-brand-content">
         <section className="panel catalog-brand-models">
-          <div className="panel-heading"><div><h3>Modèles de {selectedBrand.name}</h3><p>Ajoutez par exemple iPhone X, XR, 11 ou 12.</p></div><span className="catalog-count">{brandModels.length}</span></div>
+          <div className="panel-heading"><div><h3>Modèles de {selectedBrand.name}</h3><p>Saisissez uniquement la référence : X, XR, 11 ou 12.</p></div><span className="catalog-count">{brandModels.length}</span></div>
           {brandModels.length ? <div className="catalog-brand-model-list">
             {brandModels.map((model) => {
               const modelStock = catalog.stock.filter((item) => item.modelId === model.id);
@@ -1466,10 +1844,18 @@ function CatalogManager({ catalog, working, submit, toggle, deleteItem, rename, 
           <form className="form-stack compact-form" onSubmit={(event) => {
             const form = event.currentTarget;
             const name = new FormData(form).get("name");
-            void submit(event, "/api/catalog", "POST", { kind: "model", brandId: selectedBrand.id, name }, () => form.reset());
+            void submit(event, "/api/catalog", "POST", { kind: "model", brandId: selectedBrand.id, name }, () => {
+              form.reset();
+              setNewModelName("");
+            });
           }}>
-            <label>Nom du modèle<input name="name" required maxLength={100} placeholder="Ex. iPhone 12, Galaxy S23…" /></label>
-            <button className="button button-primary" disabled={working}>＋ Créer le modèle</button>
+            <label>Nom du modèle<input name="name" required maxLength={100} value={newModelName} onChange={(event) => setNewModelName(event.target.value)} placeholder="Ex. 12, 12 Pro, 12 Pro Max…" /></label>
+            {duplicateModelDraft
+              ? <p className="field-error" role="status">Ce modèle existe déjà pour {selectedBrand.name}. Sélectionnez-le dans la liste.</p>
+              : newModelName.trim() && !normalizedModelDraft
+                ? <p className="field-error" role="status">Saisissez le modèle sans répéter « {selectedBrand.name} ».</p>
+                : <p className="field-hint">La marque « {selectedBrand.name} » est déjà ajoutée automatiquement.</p>}
+            <button className="button button-primary" disabled={working || !normalizedModelDraft || duplicateModelDraft}>＋ Créer le modèle</button>
           </form>
         </section>}
       </div>
@@ -1705,7 +2091,7 @@ function AnalyticsView({ initialDate, defaultCurrency, pricesEnabled }: {
     <div className="panel analytics-products">
       <div className="panel-heading"><div><h3>Meilleurs articles</h3><p>Classés par unités vendues · {selectedCurrency}</p></div></div>
       {topItems.length ? <div className="analytics-product-list">{topItems.slice(0, 10).map((item, index) => <article className="analytics-product-row" key={`${item.category}-${item.brand}-${item.model}-${item.currency}`}>
-        <span className="analytics-rank">{index + 1}</span><div><strong>{item.brand} {item.model}</strong><small>{item.category} · {item.salesCount} vente(s)</small></div><span className="analytics-product-quantity">{item.unitsSold} u.</span><b>{pricesEnabled ? money(item.salesTotal, item.currency) : "—"}</b>
+        <span className="analytics-rank">{index + 1}</span><div><strong>{formatDeviceName(item.brand, item.model)}</strong><small>{item.category} · {item.salesCount} vente(s)</small></div><span className="analytics-product-quantity">{item.unitsSold} u.</span><b>{pricesEnabled ? money(item.salesTotal, item.currency) : "—"}</b>
       </article>)}</div> : <div className="analytics-empty">Aucun article vendu dans cette devise sur la période choisie.</div>}
     </div>
   </section>;
@@ -1713,5 +2099,5 @@ function AnalyticsView({ initialDate, defaultCurrency, pricesEnabled }: {
 
 function SalesDetail({ lines, currency }: { lines: Report["salesDetail"]; currency: string }) {
   if (!lines.length) return <div className="small-empty">Aucune vente sur cette période.</div>;
-  return <div className="detail-list">{lines.map((line, index) => <div className="detail-row" key={`${line.brand}-${line.model}-${line.category}-${index}`}><span className="detail-dot" /><div><strong>{line.brand} {line.model}</strong><small>{line.category} · {line.quantity} vendu(s)</small></div><b>{money(line.amount, line.currency ?? currency)}</b></div>)}</div>;
+  return <div className="detail-list">{lines.map((line, index) => <div className="detail-row" key={`${line.brand}-${line.model}-${line.category}-${index}`}><span className="detail-dot" /><div><strong>{formatDeviceName(line.brand, line.model)}</strong><small>{line.category} · {line.quantity} vendu(s)</small></div><b>{money(line.amount, line.currency ?? currency)}</b></div>)}</div>;
 }

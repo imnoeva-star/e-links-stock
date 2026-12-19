@@ -8,6 +8,7 @@ import {
   categories,
   deviceModels,
   notificationOutbox,
+  salesAlerts,
   saleLines,
   sales,
   stockItems,
@@ -17,6 +18,8 @@ import {
 import { saleSchema } from "@/lib/validation";
 import { drainTelegramOutbox, formatSaleAlert } from "@/lib/telegram";
 import { recordPlatformActivity } from "@/lib/platform-monitoring";
+import { sendSalePushNotification, type SalePushResult } from "@/lib/web-push";
+import { formatDeviceName, normalizeDeviceModelName } from "@/lib/device-model";
 
 export const runtime = "nodejs";
 
@@ -114,7 +117,9 @@ export async function POST(request: Request) {
       .where(and(eq(sales.shopId, session.shopId), eq(sales.idempotencyKey, idempotencyKey))).limit(1);
     if (existing) {
       await drainSaleNotifications(session.shopId, existing.id);
-      return NextResponse.json({ saleId: existing.id, duplicate: true });
+      const [alert] = await db.select({ id: salesAlerts.id }).from(salesAlerts)
+        .where(and(eq(salesAlerts.shopId, session.shopId), eq(salesAlerts.saleId, existing.id))).limit(1);
+      return NextResponse.json({ saleId: existing.id, alertId: alert?.id ?? null, duplicate: true });
     }
 
     const saleData = await db.transaction(async (tx) => {
@@ -158,6 +163,7 @@ export async function POST(request: Request) {
 
       const lineCents = Math.round(Number(item.unitPrice) * 100) * quantity;
       const lineTotal = (lineCents / 100).toFixed(2);
+      const modelName = normalizeDeviceModelName(item.brandName, item.modelName) || item.modelName;
       const [sale] = await tx.insert(sales).values({
         shopId: session.shopId,
         sellerId: session.userId,
@@ -171,12 +177,26 @@ export async function POST(request: Request) {
         stockItemId,
         categoryName: item.categoryName,
         brandName: item.brandName,
-        modelName: item.modelName,
+        modelName,
         quantity,
         unitPrice: item.unitPrice,
         lineTotal,
         currency: item.currency,
       }).returning({ id: saleLines.id });
+      const [alert] = await tx.insert(salesAlerts).values({
+        shopId: session.shopId,
+        saleId: sale.id,
+        saleLineId: line.id,
+        sellerName: session.fullName,
+        categoryName: item.categoryName,
+        brandName: item.brandName,
+        modelName,
+        quantity,
+        amount: lineTotal,
+        currency: item.currency,
+        stockRemaining: updatedStock.quantity,
+        createdAt: sale.createdAt,
+      }).returning({ id: salesAlerts.id });
       await tx.insert(stockMovements).values({
         shopId: session.shopId,
         stockItemId,
@@ -192,7 +212,7 @@ export async function POST(request: Request) {
         kind: "sale",
         payload: {
           message: formatSaleAlert({
-            model: `${item.brandName} ${item.modelName}`,
+            model: formatDeviceName(item.brandName, modelName),
             category: item.categoryName,
             quantity,
             amount: lineTotal,
@@ -205,14 +225,34 @@ export async function POST(request: Request) {
       return {
         id: sale.id,
         amount: lineTotal,
-        model: `${item.brandName} ${item.modelName}`,
+        model: formatDeviceName(item.brandName, modelName),
         category: item.categoryName,
+        quantity,
+        currency: item.currency,
+        alertId: alert.id,
         remaining: updatedStock.quantity,
         threshold: item.threshold,
       };
     });
 
     await drainSaleNotifications(session.shopId, saleData.id);
+    let pushDelivery: SalePushResult = { status: "not_configured", sent: 0, failed: 0 };
+    try {
+      pushDelivery = await sendSalePushNotification({
+        shopId: session.shopId,
+        alertId: saleData.alertId,
+        title: "Nouvelle vente enregistrée",
+        body: `${saleData.model} · ${saleData.category} ×${saleData.quantity} · ${saleData.amount} ${saleData.currency} · stock restant : ${saleData.remaining}`,
+      });
+    } catch (error) {
+      pushDelivery = { status: "failed", sent: 0, failed: 1 };
+      console.error("[sales] could not send Web Push notification", {
+        shopId: session.shopId,
+        saleId: saleData.id,
+        alertId: saleData.alertId,
+        error: error instanceof Error ? error.message : "Erreur inconnue.",
+      });
+    }
     try {
       await recordPlatformActivity(session.shopId, "sales");
     } catch (error) {
@@ -222,7 +262,12 @@ export async function POST(request: Request) {
         error: error instanceof Error ? error.message : "Erreur inconnue.",
       });
     }
-    return NextResponse.json({ saleId: saleData.id, stockRemaining: saleData.remaining }, { status: 201 });
+    return NextResponse.json({
+      saleId: saleData.id,
+      alertId: saleData.alertId,
+      stockRemaining: saleData.remaining,
+      pushDelivery,
+    }, { status: 201 });
   } catch (error) {
     if (error instanceof Error && (
       error.message.startsWith("Stock insuffisant") ||

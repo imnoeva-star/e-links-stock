@@ -274,6 +274,66 @@ export const stockMovements = pgTable(
   ],
 );
 
+export const salesAlerts = pgTable(
+  "sales_alerts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    shopId: uuid("shop_id").notNull().references(() => shops.id, { onDelete: "cascade" }),
+    saleId: uuid("sale_id").notNull(),
+    saleLineId: uuid("sale_line_id").notNull(),
+    sellerName: varchar("seller_name", { length: 120 }).notNull(),
+    categoryName: varchar("category_name", { length: 80 }).notNull(),
+    brandName: varchar("brand_name", { length: 80 }).notNull(),
+    modelName: varchar("model_name", { length: 100 }).notNull(),
+    quantity: integer("quantity").notNull(),
+    amount: numeric("amount", { precision: 14, scale: 2 }),
+    currency: varchar("currency", { length: 3 }).notNull(),
+    stockRemaining: integer("stock_remaining"),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("sales_alerts_shop_line_uq").on(table.shopId, table.saleLineId),
+    index("sales_alerts_shop_created_idx").on(table.shopId, table.createdAt),
+    index("sales_alerts_shop_read_idx").on(table.shopId, table.readAt),
+    foreignKey({
+      columns: [table.shopId, table.saleId],
+      foreignColumns: [sales.shopId, sales.id],
+      name: "sales_alerts_shop_sale_fk",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.shopId, table.saleLineId],
+      foreignColumns: [saleLines.shopId, saleLines.id],
+      name: "sales_alerts_shop_sale_line_fk",
+    }).onDelete("cascade"),
+    check("sales_alerts_quantity_positive_ck", sql`${table.quantity} > 0`),
+    check("sales_alerts_currency_ck", sql`${table.currency} in ('CDF', 'USD', 'EUR')`),
+  ],
+);
+
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    shopId: uuid("shop_id").notNull().references(() => shops.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull(),
+    endpoint: varchar("endpoint", { length: 2048 }).notNull(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("push_subscriptions_shop_user_endpoint_uq").on(table.shopId, table.userId, table.endpoint),
+    index("push_subscriptions_shop_idx").on(table.shopId),
+    foreignKey({
+      columns: [table.shopId, table.userId],
+      foreignColumns: [shopMemberships.shopId, shopMemberships.userId],
+      name: "push_subscriptions_shop_user_fk",
+    }).onDelete("cascade"),
+  ],
+);
+
 export const notificationOutbox = pgTable("notification_outbox", {
   id: uuid("id").defaultRandom().primaryKey(),
   shopId: uuid("shop_id").notNull().references(() => shops.id, { onDelete: "cascade" }),

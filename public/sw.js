@@ -29,3 +29,44 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(caches.match(request).then((cached) => cached || fetch(request)));
   }
 });
+
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch (error) {
+    console.error("[service-worker] invalid push payload", error);
+  }
+  const title = typeof payload.title === "string" ? payload.title : "Nouvelle alerte E-Links";
+  const body = typeof payload.body === "string" ? payload.body : "Une nouvelle activité est disponible.";
+  const url = typeof payload.data?.url === "string" ? payload.data.url : "/reports/sales-alerts";
+  event.waitUntil(self.registration.showNotification(title, {
+    body,
+    icon: "/icon.svg",
+    badge: "/icon.svg",
+    data: { url },
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const requestedUrl = typeof event.notification.data?.url === "string"
+    ? event.notification.data.url
+    : "/reports/sales-alerts";
+  let targetUrl = new URL("/reports/sales-alerts", self.location.origin);
+  try {
+    const candidate = new URL(requestedUrl, self.location.origin);
+    if (candidate.origin === self.location.origin) targetUrl = candidate;
+  } catch (error) {
+    console.error("[service-worker] invalid notification URL", error);
+  }
+
+  event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clients) => {
+    const existing = clients.find((client) => new URL(client.url).origin === self.location.origin);
+    if (existing) {
+      const focused = await existing.navigate(targetUrl.href);
+      return (focused || existing).focus();
+    }
+    return self.clients.openWindow(targetUrl.href);
+  }));
+});
