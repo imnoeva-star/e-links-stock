@@ -59,13 +59,15 @@ self.addEventListener("push", (event) => {
   const notifyClients = self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
     clients.forEach((client) => client.postMessage({ type: "sales-alerts-updated" }));
   });
+  const showNotification = self.registration.showNotification(title, {
+    body,
+    data: { url },
+  }).catch((error) => {
+    console.error("[service-worker] could not display push notification", error);
+    throw error;
+  });
   event.waitUntil(Promise.all([
-    self.registration.showNotification(title, {
-      body,
-      icon: "/icon.svg",
-      badge: "/icon.svg",
-      data: { url },
-    }),
+    showNotification,
     badgeUpdate,
     notifyClients,
   ]));

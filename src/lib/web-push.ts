@@ -10,6 +10,11 @@ export type SalePushResult = {
   sent: number;
   failed: number;
 };
+export type TestPushResult =
+  | { status: "sent" }
+  | { status: "not_configured" }
+  | { status: "no_subscription" }
+  | { status: "failed"; statusCode: number | null; error: string };
 
 function getVapidConfig(): VapidConfig | null {
   const publicKey = process.env.VAPID_PUBLIC_KEY?.trim();
@@ -99,4 +104,57 @@ export async function sendSalePushNotification(input: {
     sent,
     failed,
   };
+}
+
+export async function sendTestPushNotification(input: {
+  shopId: string;
+  userId: string;
+  endpoint: string;
+}): Promise<TestPushResult> {
+  const config = getVapidConfig();
+  if (!config) return { status: "not_configured" };
+
+  const [subscriber] = await db.select({
+    p256dh: pushSubscriptions.p256dh,
+    auth: pushSubscriptions.auth,
+  }).from(pushSubscriptions).where(and(
+    eq(pushSubscriptions.shopId, input.shopId),
+    eq(pushSubscriptions.userId, input.userId),
+    eq(pushSubscriptions.endpoint, input.endpoint),
+  )).limit(1);
+  if (!subscriber) return { status: "no_subscription" };
+
+  const [unreadAlerts] = await db.select({ value: count() }).from(salesAlerts)
+    .where(and(eq(salesAlerts.shopId, input.shopId), isNull(salesAlerts.readAt)));
+
+  webPush.setVapidDetails(config.subject, config.publicKey, config.privateKey);
+  const subscription: WebPushSubscription = {
+    endpoint: input.endpoint,
+    expirationTime: null,
+    keys: { p256dh: subscriber.p256dh, auth: subscriber.auth },
+  };
+  try {
+    await webPush.sendNotification(subscription, JSON.stringify({
+      title: "Notification test E-Links",
+      body: "Les notifications push de cet appareil fonctionnent.",
+      data: { url: "/reports/sales-alerts", unreadCount: unreadAlerts.value },
+    }));
+    return { status: "sent" };
+  } catch (error) {
+    const statusCode = pushStatusCode(error);
+    if (statusCode === 404 || statusCode === 410) {
+      await db.delete(pushSubscriptions).where(and(
+        eq(pushSubscriptions.shopId, input.shopId),
+        eq(pushSubscriptions.userId, input.userId),
+        eq(pushSubscriptions.endpoint, input.endpoint),
+      ));
+    }
+    const message = error instanceof Error ? error.message : "Erreur inconnue du service push.";
+    console.error("[web-push] test notification delivery failed", {
+      shopId: input.shopId,
+      statusCode,
+      error: message,
+    });
+    return { status: "failed", statusCode, error: message };
+  }
 }

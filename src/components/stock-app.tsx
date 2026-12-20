@@ -1389,6 +1389,9 @@ function SalesAlertsView({
   const [pushSubscription, setPushSubscription] = useState<PushSubscription | null>(null);
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | "unsupported">("default");
   const [pushError, setPushError] = useState<string | null>(null);
+  const [pushTestResult, setPushTestResult] = useState<{ text: string; error: boolean } | null>(null);
+  const [pushTestWorking, setPushTestWorking] = useState(false);
+  const [appBadgeSupported, setAppBadgeSupported] = useState(false);
   const [pushWorking, setPushWorking] = useState(false);
   const [markingRead, setMarkingRead] = useState(false);
   const [highlightedAlertId, setHighlightedAlertId] = useState<string | null>(null);
@@ -1413,6 +1416,10 @@ function SalesAlertsView({
     if (alertId) setHighlightedAlertId(alertId);
 
     let active = true;
+    setAppBadgeSupported(
+      typeof navigator.setAppBadge === "function" &&
+      typeof navigator.clearAppBadge === "function",
+    );
     const loadPushState = async () => {
       const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
       if (!supported) {
@@ -1509,6 +1516,25 @@ function SalesAlertsView({
     }
   }
 
+  async function sendTestPush() {
+    if (!pushSubscription) return;
+    setPushTestWorking(true);
+    setPushTestResult(null);
+    try {
+      const result = await api<{ ok: true; message: string }>("/api/push/test", "POST", {
+        endpoint: pushSubscription.endpoint,
+      });
+      setPushTestResult({ text: result.message, error: false });
+    } catch (error) {
+      setPushTestResult({
+        text: error instanceof Error ? error.message : "Impossible d’envoyer la notification test.",
+        error: true,
+      });
+    } finally {
+      setPushTestWorking(false);
+    }
+  }
+
   async function markAllAsRead() {
     setMarkingRead(true);
     setLoadError(null);
@@ -1539,13 +1565,19 @@ function SalesAlertsView({
     <div className="sales-alert-status-grid">
       <section className="panel sales-alert-status">
         <div className="panel-heading"><div><h3>Notifications sur cet appareil</h3><p>{pushStatus}</p></div><span className={`push-status-indicator${pushSubscription ? " is-active" : ""}`} aria-hidden="true">●</span></div>
+        {pushSubscription && <p className="field-hint">Autorisation système : {notificationPermission === "granted" ? "accordée" : notificationPermission}.</p>}
         {!pushConfig?.configured && notificationPermission !== "unsupported" && <p className="field-hint">Ajoutez VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY et VAPID_SUBJECT dans l’environnement Render pour activer Web Push.</p>}
         {pushSubscription
-          ? <button className="button button-secondary" disabled={pushWorking} onClick={() => void disablePush()}>{pushWorking ? "Désactivation…" : "Désactiver sur cet appareil"}</button>
+          ? <div className="sales-alert-actions">
+            <button className="button button-secondary" disabled={pushTestWorking || pushWorking} onClick={() => void sendTestPush()}>{pushTestWorking ? "Envoi du test…" : "Envoyer une notification test"}</button>
+            <button className="button button-secondary" disabled={pushTestWorking || pushWorking} onClick={() => void disablePush()}>{pushWorking ? "Désactivation…" : "Désactiver sur cet appareil"}</button>
+          </div>
           : <button className="button button-primary" disabled={pushWorking || notificationPermission === "unsupported" || !pushConfig?.configured || notificationPermission === "denied"} onClick={() => void enablePush()}>
             {pushWorking ? "Activation…" : "Activer les alertes sur cet appareil"}
           </button>}
         {pushError && <p className="telegram-status telegram-status-error" role="status">{pushError}</p>}
+        {pushTestResult && <p className={`telegram-status${pushTestResult.error ? " telegram-status-error" : ""}`} role="status">{pushTestResult.text}</p>}
+        <p className="field-hint">Badge de l’icône : {appBadgeSupported ? "pris en charge par ce navigateur" : "non pris en charge par ce navigateur ou cet appareil"}{!appBadgeSupported && " · le chiffre ne peut pas être affiché ici."}</p>
       </section>
       <section className="panel sales-alert-status">
         <div className="panel-heading"><div><h3>Telegram · optionnel</h3><p>{telegramConfigured ? "Les notifications Telegram de la boutique restent actives." : "Aucun Chat ID Telegram n’est configuré pour cette boutique."}</p></div><span className={`push-status-indicator${telegramConfigured ? " is-active" : ""}`} aria-hidden="true">●</span></div>
