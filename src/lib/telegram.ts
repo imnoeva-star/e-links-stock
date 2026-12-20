@@ -1,4 +1,4 @@
-import { and, eq, lte } from "drizzle-orm";
+import { and, eq, inArray, lte } from "drizzle-orm";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "@/lib/db";
 import { dailyReports, notificationOutbox, shopSettings } from "@/lib/db/schema";
@@ -247,9 +247,29 @@ export async function drainTelegramOutbox(shopId: string, limit = 10, dedupeKey?
     eq(notificationOutbox.shopId, shopId),
     eq(notificationOutbox.kind, "event_report"),
   ));
-  const settings = await db.select({ chatId: shopSettings.telegramChatId })
+  const settings = await db.select({
+    chatId: shopSettings.telegramChatId,
+    salesAlertsEnabled: shopSettings.telegramSalesAlertsEnabled,
+  })
     .from(shopSettings).where(eq(shopSettings.shopId, shopId)).limit(1);
   const chatId = settings[0]?.chatId;
+  const salesAlertsEnabled = settings[0]?.salesAlertsEnabled ?? true;
+
+  await db.update(notificationOutbox).set({ status: "pending" })
+    .where(and(
+      eq(notificationOutbox.shopId, shopId),
+      eq(notificationOutbox.status, "sending"),
+      lte(notificationOutbox.nextAttemptAt, new Date(Date.now() - 2 * 60_000)),
+    ));
+
+  if (!salesAlertsEnabled) {
+    await db.delete(notificationOutbox).where(and(
+      eq(notificationOutbox.shopId, shopId),
+      eq(notificationOutbox.kind, "sale"),
+      inArray(notificationOutbox.status, ["pending", "sending", "failed"]),
+    ));
+  }
+
   const configurationIssues = getTelegramConfigurationIssues({ kind: "shop", chatId });
   if (configurationIssues.length || !chatId) {
     const error = configurationIssues.map((issue) => `${issue.code}: ${issue.message} (${issue.source})`).join(" ");
@@ -261,13 +281,6 @@ export async function drainTelegramOutbox(shopId: string, limit = 10, dedupeKey?
     console.warn("[telegram] outbox skipped", { shopId, configurationIssues });
     return { processed: 0, sent: 0, failed: 0, pending: skipped.length, configurationIssues };
   }
-
-  await db.update(notificationOutbox).set({ status: "pending" })
-    .where(and(
-      eq(notificationOutbox.shopId, shopId),
-      eq(notificationOutbox.status, "sending"),
-      lte(notificationOutbox.nextAttemptAt, new Date(Date.now() - 2 * 60_000)),
-    ));
 
   const pending = await db.select().from(notificationOutbox)
     .where(and(
@@ -284,6 +297,14 @@ export async function drainTelegramOutbox(shopId: string, limit = 10, dedupeKey?
   let failed = 0;
   let retryPending = 0;
   for (const message of pending) {
+    if (message.kind === "sale" && !salesAlertsEnabled) {
+      await db.delete(notificationOutbox).where(and(
+        eq(notificationOutbox.id, message.id),
+        eq(notificationOutbox.shopId, shopId),
+        eq(notificationOutbox.status, "pending"),
+      ));
+      continue;
+    }
     const [claimed] = await db.update(notificationOutbox).set({ status: "sending" })
       .where(and(
         eq(notificationOutbox.id, message.id),

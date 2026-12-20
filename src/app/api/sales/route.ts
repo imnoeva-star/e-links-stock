@@ -11,6 +11,7 @@ import {
   salesAlerts,
   saleLines,
   sales,
+  shopSettings,
   stockItems,
   stockMovements,
   users,
@@ -206,22 +207,27 @@ export async function POST(request: Request) {
         quantityAfter: updatedStock.quantity,
         createdBy: session.userId,
       });
-      await tx.insert(notificationOutbox).values({
-        shopId: session.shopId,
-        dedupeKey: `sale:${sale.id}`,
-        kind: "sale",
-        payload: {
-          message: formatSaleAlert({
-            model: formatDeviceName(item.brandName, modelName),
-            category: item.categoryName,
-            quantity,
-            amount: lineTotal,
-            stockRemaining: updatedStock.quantity,
-            threshold: item.threshold,
-            currency: item.currency,
-          }),
-        },
-      });
+      const [alertPreferences] = await tx.select({
+        telegramSalesAlertsEnabled: shopSettings.telegramSalesAlertsEnabled,
+      }).from(shopSettings).where(eq(shopSettings.shopId, session.shopId)).limit(1);
+      if (alertPreferences?.telegramSalesAlertsEnabled !== false) {
+        await tx.insert(notificationOutbox).values({
+          shopId: session.shopId,
+          dedupeKey: `sale:${sale.id}`,
+          kind: "sale",
+          payload: {
+            message: formatSaleAlert({
+              model: formatDeviceName(item.brandName, modelName),
+              category: item.categoryName,
+              quantity,
+              amount: lineTotal,
+              stockRemaining: updatedStock.quantity,
+              threshold: item.threshold,
+              currency: item.currency,
+            }),
+          },
+        });
+      }
       return {
         id: sale.id,
         amount: lineTotal,

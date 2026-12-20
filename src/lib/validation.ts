@@ -125,6 +125,15 @@ export const settingsSchema = z.object({
   currency,
 });
 
+export const salesAlertPreferencesSchema = z.object({
+  telegramSalesAlertsEnabled: z.boolean(),
+  appPushAlertsEnabled: z.boolean(),
+}).strict();
+
+export const salesAlertReadSchema = z.object({
+  alertId: uuid.optional(),
+}).strict();
+
 export const historyResetSchema = z.object({
   password: z.string().min(1).max(128),
 });

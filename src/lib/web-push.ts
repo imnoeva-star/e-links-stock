@@ -2,11 +2,11 @@ import * as webPush from "web-push";
 import type { PushSubscription as WebPushSubscription } from "web-push";
 import { and, count, eq, isNull } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { pushSubscriptions, salesAlerts } from "@/lib/db/schema";
+import { pushSubscriptions, salesAlerts, shopSettings } from "@/lib/db/schema";
 
 type VapidConfig = { publicKey: string; privateKey: string; subject: string };
 export type SalePushResult = {
-  status: "sent" | "no_subscribers" | "not_configured" | "partial_failure" | "failed";
+  status: "sent" | "no_subscribers" | "not_configured" | "partial_failure" | "failed" | "disabled";
   sent: number;
   failed: number;
 };
@@ -68,6 +68,10 @@ export async function sendSalePushNotification(input: {
   amount: string;
   currency: string;
 }) : Promise<SalePushResult> {
+  const [settings] = await db.select({ enabled: shopSettings.appPushAlertsEnabled })
+    .from(shopSettings).where(eq(shopSettings.shopId, input.shopId)).limit(1);
+  if (settings && !settings.enabled) return { status: "disabled", sent: 0, failed: 0 };
+
   const config = getVapidConfig();
   if (!config) return { status: "not_configured", sent: 0, failed: 0 };
 
@@ -200,11 +204,14 @@ export function sendTestPushNotification(input: {
   });
 }
 
-export function sendSubscriptionConfirmation(input: {
+export async function sendSubscriptionConfirmation(input: {
   shopId: string;
   userId: string;
   endpoint: string;
-}) {
+}): Promise<TestPushResult | { status: "disabled" }> {
+  const [settings] = await db.select({ enabled: shopSettings.appPushAlertsEnabled })
+    .from(shopSettings).where(eq(shopSettings.shopId, input.shopId)).limit(1);
+  if (settings && !settings.enabled) return { status: "disabled" };
   return sendPushToSubscription({
     ...input,
     title: "Alertes de vente activées",

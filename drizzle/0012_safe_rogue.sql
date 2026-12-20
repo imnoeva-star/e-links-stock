@@ -1,0 +1,2 @@
+ALTER TABLE "shop_settings" ADD COLUMN "telegram_sales_alerts_enabled" boolean DEFAULT true NOT NULL;--> statement-breakpoint
+ALTER TABLE "shop_settings" ADD COLUMN "app_push_alerts_enabled" boolean DEFAULT true NOT NULL;

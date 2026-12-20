@@ -85,6 +85,13 @@
       "when": 1797658402752,
       "tag": "0011_yummy_warbound",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797756680408,
+      "tag": "0012_safe_rogue",
+      "breakpoints": true
     }
   ]
 }

@@ -56,6 +56,8 @@ export const shopSettings = pgTable("shop_settings", {
   pricesEnabled: boolean("prices_enabled").notNull().default(true),
   telegramChatId: varchar("telegram_chat_id", { length: 80 }),
   reportTime: varchar("report_time", { length: 5 }).notNull().default("20:00"),
+  telegramSalesAlertsEnabled: boolean("telegram_sales_alerts_enabled").notNull().default(true),
+  appPushAlertsEnabled: boolean("app_push_alerts_enabled").notNull().default(true),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

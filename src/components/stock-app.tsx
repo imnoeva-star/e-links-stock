@@ -24,6 +24,7 @@ type ShopOption = { shopId: string; name: string };
 type Settings = {
   name: string; currency: string; timezone: string; pricesEnabled: boolean;
   telegramChatId: string | null;
+  telegramSalesAlertsEnabled: boolean; appPushAlertsEnabled: boolean;
   telegramDelivery?: { status: string; lastError: string | null; kind?: string; sentAt?: string | null; createdAt?: string | null } | null;
   telegramConfiguration?: { botConfigured: boolean; destinationConfigured: boolean } | null;
 };
@@ -150,6 +151,7 @@ export default function StockApp({ initialPage = "overview" }: { initialPage?: P
   const [reportTestResponse, setReportTestResponse] = useState<string | null>(null);
   const [reportTestFailed, setReportTestFailed] = useState(false);
   const [salesAlertUnreadCount, setSalesAlertUnreadCount] = useState(0);
+  const [salesAlertCountShopId, setSalesAlertCountShopId] = useState<string | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
   const [filter, setFilter] = useState("");
   const [saleSearch, setSaleSearch] = useState("");
@@ -332,7 +334,10 @@ export default function StockApp({ initialPage = "overview" }: { initialPage?: P
     const refresh = async () => {
       try {
         const result = await api<{ unreadCount: number }>("/api/sales/alerts?summary=1");
-        if (active) setSalesAlertUnreadCount(result.unreadCount);
+        if (active) {
+          setSalesAlertUnreadCount(result.unreadCount);
+          setSalesAlertCountShopId(session.shopId);
+        }
       } catch (error) {
         if (active) showError(error);
       }
@@ -362,13 +367,15 @@ export default function StockApp({ initialPage = "overview" }: { initialPage?: P
 
   useEffect(() => {
     if (typeof navigator.setAppBadge !== "function" || typeof navigator.clearAppBadge !== "function") return;
+    if (booting) return;
+    if (session?.role === "admin" && salesAlertCountShopId !== session.shopId) return;
     const update = session?.role === "admin" && salesAlertUnreadCount > 0
       ? navigator.setAppBadge(salesAlertUnreadCount)
       : navigator.clearAppBadge();
     void update.catch((error: unknown) => {
       console.warn("[app-badge] could not update app badge", error);
     });
-  }, [salesAlertUnreadCount, session?.role]);
+  }, [booting, salesAlertCountShopId, salesAlertUnreadCount, session]);
 
   useEffect(() => {
     if (page !== "history" || !session) return;
@@ -1214,8 +1221,11 @@ export default function StockApp({ initialPage = "overview" }: { initialPage?: P
               timezone={shopTimezone}
               telegramConfigured={Boolean(settings?.telegramChatId)}
               telegramDelivery={settings?.telegramDelivery ?? null}
+              telegramSalesAlertsEnabled={settings?.telegramSalesAlertsEnabled ?? true}
+              appPushAlertsEnabled={settings?.appPushAlertsEnabled ?? true}
               unreadCount={salesAlertUnreadCount}
               onUnreadCount={setSalesAlertUnreadCount}
+              onAlertPreferencesChange={(preferences) => setSettings((current) => current ? { ...current, ...preferences } : current)}
             />
             : <section className="page-section"><div className="empty-panel"><h3>Accès réservé à l’Admin</h3><p>Les alertes de vente sont disponibles depuis les Rapports de la boutique.</p></div></section>)}
 
@@ -1371,14 +1381,20 @@ function SalesAlertsView({
   timezone,
   telegramConfigured,
   telegramDelivery,
+  telegramSalesAlertsEnabled,
+  appPushAlertsEnabled,
   unreadCount,
   onUnreadCount,
+  onAlertPreferencesChange,
 }: {
   timezone: string;
   telegramConfigured: boolean;
   telegramDelivery: Settings["telegramDelivery"];
+  telegramSalesAlertsEnabled: boolean;
+  appPushAlertsEnabled: boolean;
   unreadCount: number;
   onUnreadCount: (count: number) => void;
+  onAlertPreferencesChange: (preferences: Pick<Settings, "telegramSalesAlertsEnabled" | "appPushAlertsEnabled">) => void;
 }) {
   const [alerts, setAlerts] = useState<SalesAlert[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1395,6 +1411,17 @@ function SalesAlertsView({
   const [pushWorking, setPushWorking] = useState(false);
   const [markingRead, setMarkingRead] = useState(false);
   const [highlightedAlertId, setHighlightedAlertId] = useState<string | null>(null);
+  const [markingAlertIds, setMarkingAlertIds] = useState<Set<string>>(() => new Set());
+  const autoReadAlertIdRef = useRef<string | null>(null);
+  const [telegramAlertsEnabled, setTelegramAlertsEnabled] = useState(telegramSalesAlertsEnabled);
+  const [appAlertsEnabled, setAppAlertsEnabled] = useState(appPushAlertsEnabled);
+  const [savingAlertPreferences, setSavingAlertPreferences] = useState(false);
+  const [alertPreferencesNotice, setAlertPreferencesNotice] = useState<ActionNotice | null>(null);
+
+  useEffect(() => {
+    setTelegramAlertsEnabled(telegramSalesAlertsEnabled);
+    setAppAlertsEnabled(appPushAlertsEnabled);
+  }, [telegramSalesAlertsEnabled, appPushAlertsEnabled]);
 
   const refreshAlerts = useCallback(async () => {
     setLoading(true);
@@ -1540,14 +1567,63 @@ function SalesAlertsView({
     }
   }
 
+  async function saveAlertPreferences() {
+    setSavingAlertPreferences(true);
+    setAlertPreferencesNotice(null);
+    const preferences = {
+      telegramSalesAlertsEnabled: telegramAlertsEnabled,
+      appPushAlertsEnabled: appAlertsEnabled,
+    };
+    try {
+      const saved = await api<typeof preferences>("/api/sales/alerts/preferences", "PATCH", preferences);
+      setTelegramAlertsEnabled(saved.telegramSalesAlertsEnabled);
+      setAppAlertsEnabled(saved.appPushAlertsEnabled);
+      onAlertPreferencesChange(saved);
+      setAlertPreferencesNotice({ text: "Préférences des alertes enregistrées." });
+    } catch (error) {
+      setAlertPreferencesNotice({
+        text: error instanceof Error ? error.message : "Impossible d’enregistrer les préférences.",
+        error: true,
+      });
+    } finally {
+      setSavingAlertPreferences(false);
+    }
+  }
+
+  async function markAlertAsRead(alertId: string) {
+    const target = alerts.find((alert) => alert.id === alertId);
+    if (!target || target.readAt || markingAlertIds.has(alertId)) return;
+    setLoadError(null);
+    setMarkingAlertIds((current) => new Set(current).add(alertId));
+    try {
+      const result = await api<{ markedRead: number; unreadCount: number; readAt: string | null }>(
+        "/api/sales/alerts",
+        "PATCH",
+        { alertId },
+      );
+      setAlerts((current) => current.map((alert) => alert.id === alertId && !alert.readAt
+        ? { ...alert, readAt: result.readAt ?? new Date().toISOString() }
+        : alert));
+      onUnreadCount(result.unreadCount);
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "Impossible de marquer cette alerte comme lue.");
+    } finally {
+      setMarkingAlertIds((current) => {
+        const next = new Set(current);
+        next.delete(alertId);
+        return next;
+      });
+    }
+  }
+
   async function markAllAsRead() {
     setMarkingRead(true);
     setLoadError(null);
     try {
-      await api("/api/sales/alerts", "PATCH", {});
-      const readAt = new Date().toISOString();
+      const result = await api<{ unreadCount: number; readAt: string | null }>("/api/sales/alerts", "PATCH", {});
+      const readAt = result.readAt ?? new Date().toISOString();
       setAlerts((current) => current.map((alert) => alert.readAt ? alert : { ...alert, readAt }));
-      onUnreadCount(0);
+      onUnreadCount(result.unreadCount);
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : "Impossible de marquer les alertes comme lues.");
     } finally {
@@ -1555,8 +1631,18 @@ function SalesAlertsView({
     }
   }
 
+  useEffect(() => {
+    if (loading || !highlightedAlertId) return;
+    const target = alerts.find((alert) => alert.id === highlightedAlertId);
+    if (!target || target.readAt || autoReadAlertIdRef.current === target.id) return;
+    autoReadAlertIdRef.current = target.id;
+    void markAlertAsRead(target.id);
+  }, [alerts, highlightedAlertId, loading]);
+
   const pushStatus = notificationPermission === "unsupported"
     ? "Les notifications push ne sont pas prises en charge par ce navigateur."
+    : !appAlertsEnabled
+      ? "Les notifications de l’application sont désactivées pour toute la boutique."
     : !pushConfig?.configured
       ? "Web Push doit être configuré côté serveur avec les clés VAPID."
       : pushSubscription
@@ -1567,6 +1653,29 @@ function SalesAlertsView({
 
   return <section className="page-section">
     <PageHeading eyebrow="SUIVI DES VENTES" title="Alertes de vente" subtitle="Historique des ventes de la boutique, avec le stock restant après chaque transaction." />
+    <section className="panel sales-alert-channels">
+      <div className="panel-heading"><div><h3>Canaux des alertes immédiates</h3><p>Ces choix s’appliquent à toute la boutique. Les rapports Telegram quotidiens restent indépendants.</p></div></div>
+      <label className="toggle-row">
+        <span><strong>Alertes Telegram</strong><small>Envoyer un message Telegram à chaque vente enregistrée.</small></span>
+        <input type="checkbox" checked={telegramAlertsEnabled} onChange={(event) => {
+          setTelegramAlertsEnabled(event.target.checked);
+          setAlertPreferencesNotice(null);
+        }} />
+      </label>
+      <label className="toggle-row">
+        <span><strong>Notifications de l’application</strong><small>Envoyer les alertes Web Push à tous les appareils abonnés de la boutique.</small></span>
+        <input type="checkbox" checked={appAlertsEnabled} onChange={(event) => {
+          setAppAlertsEnabled(event.target.checked);
+          setAlertPreferencesNotice(null);
+        }} />
+      </label>
+      <div className="sales-alert-actions">
+        <button type="button" className="button button-primary" disabled={savingAlertPreferences} onClick={() => void saveAlertPreferences()}>
+          {savingAlertPreferences ? "Enregistrement…" : "Enregistrer les choix"}
+        </button>
+        {alertPreferencesNotice && <p className={`telegram-status${alertPreferencesNotice.error ? " telegram-status-error" : ""}`} role="status">{alertPreferencesNotice.text}</p>}
+      </div>
+    </section>
     <div className="sales-alert-status-grid">
       <section className="panel sales-alert-status">
         <div className="panel-heading"><div><h3>Notifications sur cet appareil</h3><p>{pushStatus}</p></div><span className={`push-status-indicator${pushSubscription ? " is-active" : ""}`} aria-hidden="true">●</span></div>
@@ -1585,7 +1694,7 @@ function SalesAlertsView({
         <p className="field-hint">Badge de l’icône : {appBadgeSupported ? "pris en charge par ce navigateur" : "non pris en charge par ce navigateur ou cet appareil"}{!appBadgeSupported && " · le chiffre ne peut pas être affiché ici."}</p>
       </section>
       <section className="panel sales-alert-status">
-        <div className="panel-heading"><div><h3>Telegram · optionnel</h3><p>{telegramConfigured ? "Les notifications Telegram de la boutique restent actives." : "Aucun Chat ID Telegram n’est configuré pour cette boutique."}</p></div><span className={`push-status-indicator${telegramConfigured ? " is-active" : ""}`} aria-hidden="true">●</span></div>
+        <div className="panel-heading"><div><h3>Telegram · optionnel</h3><p>{!telegramConfigured ? "Aucun Chat ID Telegram n’est configuré pour cette boutique." : telegramSalesAlertsEnabled ? "Les alertes immédiates Telegram sont activées." : "Les alertes immédiates Telegram sont désactivées; les rapports quotidiens restent actifs."}</p></div><span className={`push-status-indicator${telegramConfigured && telegramSalesAlertsEnabled ? " is-active" : ""}`} aria-hidden="true">●</span></div>
         {telegramDelivery && <p className={`telegram-status ${telegramDelivery.status === "failed" ? "telegram-status-error" : telegramDelivery.status === "sent" ? "telegram-status-sent" : "telegram-status-muted"}`}>
           {telegramDelivery.status === "failed" ? `Dernier envoi échoué : ${telegramDelivery.lastError ?? "consultez les journaux serveur."}` :
             telegramDelivery.status === "sent" ? "Dernière notification Telegram envoyée." : "Notification Telegram en attente d’envoi."}
@@ -1597,7 +1706,7 @@ function SalesAlertsView({
         <div><h3>Historique récent</h3><p>{unreadCount} alerte(s) non lue(s) · heures selon le fuseau de la boutique</p></div>
         <div className="sales-alert-actions">
           <button type="button" className="button button-secondary" onClick={() => void refreshAlerts()} disabled={loading}>Actualiser</button>
-          <button type="button" className="button button-secondary" onClick={() => void markAllAsRead()} disabled={!unreadCount || markingRead}>{markingRead ? "Mise à jour…" : "Tout marquer comme lu"}</button>
+          <button type="button" className="button button-secondary" onClick={() => void markAllAsRead()} disabled={!unreadCount || markingRead || markingAlertIds.size > 0}>{markingRead ? "Mise à jour…" : "Tout marquer comme lu"}</button>
         </div>
       </div>
       <div className="sales-alert-filters">
@@ -1623,6 +1732,12 @@ function SalesAlertsView({
                 <div className="sales-alert-title"><strong>{formatDeviceName(alert.brandName, alert.modelName)}</strong>{unread && <span className="sales-alert-unread-label">Non lue</span>}</div>
                 <p>{alert.categoryName} · {alert.quantity} unité(s) vendue(s)</p>
                 <small>Vendeur : {alert.sellerName} · {new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short", timeZone: timezone }).format(new Date(alert.createdAt))}</small>
+                {unread && <button
+                  type="button"
+                  className="sales-alert-read-button"
+                  disabled={markingRead || markingAlertIds.has(alert.id)}
+                  onClick={() => void markAlertAsRead(alert.id)}
+                >{markingAlertIds.has(alert.id) ? "Mise à jour…" : "Marquer comme lue"}</button>}
               </div>
               <div className="sales-alert-values">
                 <strong>{money(alert.amount, alert.currency)}</strong>

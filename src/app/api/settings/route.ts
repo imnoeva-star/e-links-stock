@@ -18,6 +18,8 @@ export async function GET(request: Request) {
       currency: shops.currency,
       timezone: shops.timezone,
       telegramChatId: shopSettings.telegramChatId,
+      telegramSalesAlertsEnabled: shopSettings.telegramSalesAlertsEnabled,
+      appPushAlertsEnabled: shopSettings.appPushAlertsEnabled,
     }).from(shops)
       .innerJoin(shopSettings, eq(shopSettings.shopId, shops.id))
       .where(eq(shops.id, session.shopId))
