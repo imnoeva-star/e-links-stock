@@ -5,7 +5,7 @@ import { getSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { pushSubscriptions } from "@/lib/db/schema";
 import { pushSubscriptionSchema, pushUnsubscribeSchema } from "@/lib/validation";
-import { getWebPushPublicConfig } from "@/lib/web-push";
+import { getWebPushPublicConfig, sendSubscriptionConfirmation } from "@/lib/web-push";
 
 export const runtime = "nodejs";
 
@@ -37,18 +37,37 @@ export async function POST(request: Request) {
     const parsed = pushSubscriptionSchema.safeParse(await readJson(request));
     if (!parsed.success) return NextResponse.json({ error: "Abonnement Web Push invalide." }, { status: 422 });
     const { endpoint, keys } = parsed.data;
-    await db.insert(pushSubscriptions).values({
+    const [created] = await db.insert(pushSubscriptions).values({
       shopId: session.shopId,
       userId: session.userId,
       endpoint,
       p256dh: keys.p256dh,
       auth: keys.auth,
       updatedAt: new Date(),
-    }).onConflictDoUpdate({
-      target: [pushSubscriptions.shopId, pushSubscriptions.userId, pushSubscriptions.endpoint],
-      set: { p256dh: keys.p256dh, auth: keys.auth, updatedAt: new Date() },
+    }).onConflictDoNothing().returning({ id: pushSubscriptions.id });
+    if (!created) {
+      await db.update(pushSubscriptions).set({
+        p256dh: keys.p256dh,
+        auth: keys.auth,
+        updatedAt: new Date(),
+      }).where(and(
+        eq(pushSubscriptions.shopId, session.shopId),
+        eq(pushSubscriptions.userId, session.userId),
+        eq(pushSubscriptions.endpoint, endpoint),
+      ));
+      return NextResponse.json({ subscribed: true });
+    }
+
+    const confirmation = await sendSubscriptionConfirmation({
+      shopId: session.shopId,
+      userId: session.userId,
+      endpoint,
     });
-    return NextResponse.json({ subscribed: true });
+    return NextResponse.json({
+      subscribed: true,
+      confirmationNotification: confirmation.status,
+      ...(confirmation.status === "failed" ? { warning: confirmation.error } : {}),
+    });
   } catch (error) {
     return handleApiError(error, request);
   }

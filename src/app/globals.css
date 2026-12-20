@@ -86,6 +86,7 @@ input, select { color: var(--ink); }
 .nav-icon { width: 17px; color: #91a0b4; font-size: 17px; text-align: center; }
 .nav-link.is-active .nav-icon { color: #5574ed; }
 .nav-count { margin-left: auto; padding: 3px 7px; border-radius: 20px; color: #b17821; background: #fff4df; font-size: 9px; font-weight: 700; }
+.nav-count-alerts { min-width: 20px; height: 20px; display: inline-grid; place-items: center; padding: 0 6px; color: #fff; background: #d92f45; box-shadow: 0 2px 6px rgba(181,35,55,.24); font-size: 10px; font-weight: 800; }
 .sidebar-spacer { flex: 1; min-height: 18px; }
 .sidebar-tip { padding: 14px 13px; border: 1px solid #edf0f7; border-radius: 11px; background: linear-gradient(145deg, #fafbff, #f8f9ff); }
 .tip-icon { display: inline-grid; width: 25px; height: 25px; margin-bottom: 8px; place-items: center; border-radius: 8px; color: #8268ef; background: #eeebff; }
@@ -444,7 +445,7 @@ input, select { color: var(--ink); }
 .report-stock-numbers { display: flex; gap: 12px; color: #9aa5b3; font-size: 8px; white-space: nowrap; }
 .report-stock-numbers b { margin-left: 3px; color: #59677e; font-size: 9px; }
 .sales-alerts-link { display: inline-flex; align-items: center; gap: 9px; }
-.sales-alert-badge { min-width: 20px; height: 20px; display: inline-grid; place-items: center; padding: 0 5px; border-radius: 20px; color: #fff; background: #e06a72; font-size: 9px; font-weight: 750; }
+.sales-alert-badge { min-width: 20px; height: 20px; display: inline-grid; place-items: center; padding: 0 5px; border-radius: 20px; color: #fff; background: #d92f45; box-shadow: 0 2px 6px rgba(181,35,55,.24); font-size: 10px; font-weight: 800; }
 .sales-alert-status-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .sales-alert-status { display: grid; align-content: start; gap: 10px; }
 .sales-alert-status .panel-heading { margin: 0; }

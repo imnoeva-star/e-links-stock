@@ -241,8 +241,11 @@ export async function POST(request: Request) {
       pushDelivery = await sendSalePushNotification({
         shopId: session.shopId,
         alertId: saleData.alertId,
-        title: "Nouvelle vente enregistrée",
-        body: `${saleData.model} · ${saleData.category} ×${saleData.quantity} · ${saleData.amount} ${saleData.currency} · stock restant : ${saleData.remaining}`,
+        model: saleData.model,
+        category: saleData.category,
+        quantity: saleData.quantity,
+        amount: saleData.amount,
+        currency: saleData.currency,
       });
     } catch (error) {
       pushDelivery = { status: "failed", sent: 0, failed: 1 };

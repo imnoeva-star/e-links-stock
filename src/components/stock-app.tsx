@@ -927,7 +927,7 @@ export default function StockApp({ initialPage = "overview" }: { initialPage?: P
             <button key={item.id} className={`nav-link ${page === item.id ? "is-active" : ""}`} aria-current={page === item.id ? "page" : undefined} onClick={() => navigateTo(item.id)}>
               <span className="nav-icon">{item.icon}</span>{item.label}
               {item.id === "stock" && lowStock.length > 0 && <span className="nav-count">{lowStock.length}</span>}
-              {item.id === "sales-alerts" && salesAlertUnreadCount > 0 && <span className="nav-count">{salesAlertUnreadCount > 99 ? "99+" : salesAlertUnreadCount}</span>}
+              {(item.id === "reports" || item.id === "sales-alerts") && salesAlertUnreadCount > 0 && <span className="nav-count nav-count-alerts" aria-label={`${salesAlertUnreadCount} alertes non lues`}>{salesAlertUnreadCount > 99 ? "99+" : salesAlertUnreadCount}</span>}
             </button>
           ))}
         </nav>
@@ -1489,11 +1489,16 @@ function SalesAlertsView({
       if (!serialized.endpoint || !serialized.keys?.p256dh || !serialized.keys.auth) {
         throw new Error("Le navigateur n’a pas fourni les clés nécessaires à l’abonnement.");
       }
-      await api("/api/push/subscriptions", "POST", {
+      const saved = await api<{ confirmationNotification?: string; warning?: string }>("/api/push/subscriptions", "POST", {
         endpoint: serialized.endpoint,
         keys: serialized.keys,
       });
       setPushSubscription(subscription);
+      if (saved.warning) {
+        setPushError(`Abonnement activé, mais la notification de confirmation a échoué : ${saved.warning}`);
+      } else if (saved.confirmationNotification === "sent") {
+        setPushTestResult({ text: "Abonnement activé. Une notification de confirmation vient d’être envoyée.", error: false });
+      }
     } catch (error) {
       setPushError(error instanceof Error ? error.message : "Impossible d’activer les notifications Web Push.");
     } finally {

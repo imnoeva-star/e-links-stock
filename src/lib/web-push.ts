@@ -30,6 +30,30 @@ function pushStatusCode(error: unknown) {
   return typeof error.statusCode === "number" ? error.statusCode : null;
 }
 
+function formatPushAmount(amount: string, currency: string) {
+  const numericAmount = Number(amount);
+  const formattedAmount = Number.isFinite(numericAmount)
+    ? new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 }).format(numericAmount)
+    : amount;
+  const currencyLabel = currency === "USD" ? "$US" : currency === "EUR" ? "€" : currency;
+  return `${formattedAmount} ${currencyLabel}`;
+}
+
+function shortenPushText(value: string, maxLength: number) {
+  const trimmed = value.trim();
+  return trimmed.length > maxLength ? `${trimmed.slice(0, maxLength - 1).trimEnd()}…` : trimmed;
+}
+
+function buildPushData(alertId: string | null, unreadCount: number) {
+  const url = new URL("/reports/sales-alerts", "https://e-links-stock.invalid");
+  if (alertId) url.searchParams.set("alertId", alertId);
+  return {
+    url: `${url.pathname}${url.search}`,
+    ...(alertId ? { alertId } : {}),
+    unreadCount,
+  };
+}
+
 export function getWebPushPublicConfig() {
   const config = getVapidConfig();
   return config ? { configured: true, publicKey: config.publicKey } : { configured: false, publicKey: null };
@@ -38,8 +62,11 @@ export function getWebPushPublicConfig() {
 export async function sendSalePushNotification(input: {
   shopId: string;
   alertId: string;
-  title: string;
-  body: string;
+  model: string;
+  category: string;
+  quantity: number;
+  amount: string;
+  currency: string;
 }) : Promise<SalePushResult> {
   const config = getVapidConfig();
   if (!config) return { status: "not_configured", sent: 0, failed: 0 };
@@ -57,11 +84,10 @@ export async function sendSalePushNotification(input: {
 
   webPush.setVapidDetails(config.subject, config.publicKey, config.privateKey);
   const payload = JSON.stringify({
-    title: input.title,
-    body: input.body,
+    title: "Nouvelle vente",
+    body: `${shortenPushText(input.model, 30)} · ${shortenPushText(input.category, 24)} ×${input.quantity} · ${formatPushAmount(input.amount, input.currency)}`,
     data: {
-      url: `/reports/sales-alerts?alertId=${encodeURIComponent(input.alertId)}`,
-      unreadCount: unreadAlerts.value,
+      ...buildPushData(input.alertId, unreadAlerts.value),
     },
   });
 
@@ -106,10 +132,13 @@ export async function sendSalePushNotification(input: {
   };
 }
 
-export async function sendTestPushNotification(input: {
+async function sendPushToSubscription(input: {
   shopId: string;
   userId: string;
   endpoint: string;
+  title: string;
+  body: string;
+  alertId?: string;
 }): Promise<TestPushResult> {
   const config = getVapidConfig();
   if (!config) return { status: "not_configured" };
@@ -127,17 +156,17 @@ export async function sendTestPushNotification(input: {
   const [unreadAlerts] = await db.select({ value: count() }).from(salesAlerts)
     .where(and(eq(salesAlerts.shopId, input.shopId), isNull(salesAlerts.readAt)));
 
-  webPush.setVapidDetails(config.subject, config.publicKey, config.privateKey);
   const subscription: WebPushSubscription = {
     endpoint: input.endpoint,
     expirationTime: null,
     keys: { p256dh: subscriber.p256dh, auth: subscriber.auth },
   };
   try {
+    webPush.setVapidDetails(config.subject, config.publicKey, config.privateKey);
     await webPush.sendNotification(subscription, JSON.stringify({
-      title: "Notification test E-Links",
-      body: "Les notifications push de cet appareil fonctionnent.",
-      data: { url: "/reports/sales-alerts", unreadCount: unreadAlerts.value },
+      title: input.title,
+      body: input.body,
+      data: buildPushData(input.alertId ?? null, unreadAlerts.value),
     }));
     return { status: "sent" };
   } catch (error) {
@@ -150,11 +179,35 @@ export async function sendTestPushNotification(input: {
       ));
     }
     const message = error instanceof Error ? error.message : "Erreur inconnue du service push.";
-    console.error("[web-push] test notification delivery failed", {
+    console.error("[web-push] notification delivery failed", {
       shopId: input.shopId,
       statusCode,
       error: message,
     });
     return { status: "failed", statusCode, error: message };
   }
+}
+
+export function sendTestPushNotification(input: {
+  shopId: string;
+  userId: string;
+  endpoint: string;
+}) {
+  return sendPushToSubscription({
+    ...input,
+    title: "Notification test E-Links",
+    body: "Les notifications push de cet appareil fonctionnent.",
+  });
+}
+
+export function sendSubscriptionConfirmation(input: {
+  shopId: string;
+  userId: string;
+  endpoint: string;
+}) {
+  return sendPushToSubscription({
+    ...input,
+    title: "Alertes de vente activées",
+    body: "Cet appareil recevra désormais les alertes de vente.",
+  });
 }

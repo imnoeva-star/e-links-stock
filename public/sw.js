@@ -1,5 +1,5 @@
 const CACHE = "e-links-shell-v1";
-const CORE = ["/offline.html", "/manifest.webmanifest", "/icon.svg"];
+const CORE = ["/offline.html", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/notification-badge.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(CORE)).then(() => self.skipWaiting()));
@@ -31,12 +31,8 @@ self.addEventListener("fetch", (event) => {
 });
 
 function updateAppBadge(unreadCount) {
-  if (unreadCount > 0 && typeof self.navigator.setAppBadge === "function") {
-    return self.navigator.setAppBadge(unreadCount);
-  }
-  if (unreadCount === 0 && typeof self.navigator.clearAppBadge === "function") {
-    return self.navigator.clearAppBadge();
-  }
+  if (unreadCount > 0 && typeof self.navigator.setAppBadge === "function") return self.navigator.setAppBadge(unreadCount);
+  if (unreadCount === 0 && typeof self.navigator.clearAppBadge === "function") return self.navigator.clearAppBadge();
   return Promise.resolve();
 }
 
@@ -61,7 +57,13 @@ self.addEventListener("push", (event) => {
   });
   const showNotification = self.registration.showNotification(title, {
     body,
-    data: { url },
+    icon: "/icon-192.png",
+    badge: "/notification-badge.png",
+    data: {
+      url,
+      alertId: payload.data?.alertId,
+      unreadCount,
+    },
   }).catch((error) => {
     console.error("[service-worker] could not display push notification", error);
     throw error;
@@ -75,13 +77,17 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const requestedUrl = typeof event.notification.data?.url === "string"
-    ? event.notification.data.url
-    : "/reports/sales-alerts";
-  let targetUrl = new URL("/reports/sales-alerts", self.location.origin);
+  const data = event.notification.data;
+  const targetUrl = new URL("/reports/sales-alerts", self.location.origin);
   try {
-    const candidate = new URL(requestedUrl, self.location.origin);
-    if (candidate.origin === self.location.origin) targetUrl = candidate;
+    let alertId = typeof data?.alertId === "string" ? data.alertId : null;
+    if (typeof data?.url === "string") {
+      const candidate = new URL(data.url, self.location.origin);
+      if (candidate.origin === self.location.origin && candidate.pathname === "/reports/sales-alerts") {
+        alertId ||= candidate.searchParams.get("alertId");
+      }
+    }
+    if (alertId) targetUrl.searchParams.set("alertId", alertId.slice(0, 128));
   } catch (error) {
     console.error("[service-worker] invalid notification URL", error);
   }
