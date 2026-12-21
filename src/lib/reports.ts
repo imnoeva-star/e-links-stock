@@ -100,9 +100,9 @@ export async function buildDailyShopReport(shopId: string, now = new Date()) {
     )).groupBy(stockMovements.stockItemId),
     db.select({
       type: stockMovements.type,
-      category: categories.name,
-      brand: brands.name,
-      model: deviceModels.name,
+      category: sql<string | null>`coalesce(${stockMovements.categoryName}, ${categories.name})`,
+      brand: sql<string | null>`coalesce(${stockMovements.brandName}, ${brands.name})`,
+      model: sql<string | null>`coalesce(${stockMovements.modelName}, ${deviceModels.name})`,
       quantityDelta: sql<number>`coalesce(sum(${stockMovements.quantityDelta}), 0)::int`,
       eventCount: sql<number>`count(*)::int`,
     }).from(stockMovements)
@@ -128,7 +128,12 @@ export async function buildDailyShopReport(shopId: string, now = new Date()) {
         lt(stockMovements.createdAt, now),
         sql`${stockMovements.type} <> 'sale'`,
       ))
-      .groupBy(stockMovements.type, categories.name, brands.name, deviceModels.name),
+      .groupBy(
+        stockMovements.type,
+        sql`coalesce(${stockMovements.categoryName}, ${categories.name})`,
+        sql`coalesce(${stockMovements.brandName}, ${brands.name})`,
+        sql`coalesce(${stockMovements.modelName}, ${deviceModels.name})`,
+      ),
     db.select({
       id: stockItems.id,
       quantity: stockItems.quantity,

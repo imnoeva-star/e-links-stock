@@ -78,6 +78,7 @@ export const catalogUpdateSchema = z.discriminatedUnion("kind", [
     id: uuid,
     categoryId: uuid.optional(),
     modelId: uuid.optional(),
+    quantity: z.number().int().min(0).max(10000000).optional(),
     unitPrice: definedPrice.optional(),
     currency: currency.optional(),
     lowStockThreshold: z.number().int().min(0).max(10000000).optional(),

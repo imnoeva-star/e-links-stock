@@ -149,6 +149,15 @@ export async function POST(request: Request) {
         lowStockThreshold: input.lowStockThreshold,
       }).returning();
       if (item.quantity > 0) {
+        const [names] = await tx.select({
+          categoryName: categories.name,
+          brandName: brands.name,
+          modelName: deviceModels.name,
+        }).from(deviceModels)
+          .innerJoin(brands, and(eq(brands.shopId, shopId), eq(brands.id, deviceModels.brandId)))
+          .innerJoin(categories, and(eq(categories.shopId, shopId), eq(categories.id, input.categoryId)))
+          .where(and(eq(deviceModels.shopId, shopId), eq(deviceModels.id, input.modelId)))
+          .limit(1);
         await tx.insert(stockMovements).values({
           shopId,
           stockItemId: item.id,
@@ -157,6 +166,9 @@ export async function POST(request: Request) {
           quantityAfter: item.quantity,
           createdBy: session.userId,
           note: "Stock initial",
+          categoryName: names.categoryName,
+          brandName: names.brandName,
+          modelName: names.modelName,
         });
       }
       return [item];
@@ -242,44 +254,74 @@ export async function PATCH(request: Request) {
       if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
       updated = result.item;
     } else {
-      const [current] = await db.select({
-        categoryId: stockItems.categoryId,
-        modelId: stockItems.modelId,
-        unitPrice: stockItems.unitPrice,
-        active: stockItems.active,
-      }).from(stockItems).where(and(
-        eq(stockItems.id, input.id),
-        eq(stockItems.shopId, scope),
-      )).limit(1);
-      if (!current) return NextResponse.json({ error: "Élément introuvable dans cette boutique." }, { status: 404 });
-      if (current.unitPrice === null && input.unitPrice === undefined && (input.active ?? current.active)) {
-        return NextResponse.json({ error: "Attribuez un prix unitaire avant d’enregistrer une fiche de stock active." }, { status: 422 });
-      }
-      const nextCategoryId = input.categoryId ?? current.categoryId;
-      const nextModelId = input.modelId ?? current.modelId;
-      const [category, model] = await Promise.all([
-        db.select({ id: categories.id }).from(categories).where(and(
-          eq(categories.id, nextCategoryId),
-          eq(categories.shopId, scope),
-        )).limit(1),
-        db.select({ id: deviceModels.id }).from(deviceModels).where(and(
-          eq(deviceModels.id, nextModelId),
-          eq(deviceModels.shopId, scope),
-        )).limit(1),
-      ]);
-      if (!category[0] || !model[0]) {
-        return NextResponse.json({ error: "Catégorie ou modèle invalide pour cette boutique." }, { status: 422 });
-      }
-      const [row] = await db.update(stockItems).set({
-        categoryId: nextCategoryId,
-        modelId: nextModelId,
-        ...(input.unitPrice !== undefined ? { unitPrice: String(input.unitPrice) } : {}),
-        ...(input.currency !== undefined ? { currency: input.currency } : {}),
-        ...(input.lowStockThreshold !== undefined ? { lowStockThreshold: input.lowStockThreshold } : {}),
-        ...(input.active !== undefined ? { active: input.active } : {}),
-        updatedAt: new Date(),
-      }).where(and(eq(stockItems.id, input.id), eq(stockItems.shopId, scope))).returning();
-      updated = row;
+      const result = await db.transaction(async (tx) => {
+        const [current] = await tx.select({
+          id: stockItems.id,
+          categoryId: stockItems.categoryId,
+          modelId: stockItems.modelId,
+          quantity: stockItems.quantity,
+          unitPrice: stockItems.unitPrice,
+          active: stockItems.active,
+        }).from(stockItems).where(and(
+          eq(stockItems.id, input.id),
+          eq(stockItems.shopId, scope),
+        )).for("update").limit(1);
+        if (!current) return { error: "Élément introuvable dans cette boutique.", status: 404 as const };
+        if (current.unitPrice === null && input.unitPrice === undefined && (input.active ?? current.active)) {
+          return { error: "Attribuez un prix unitaire avant d’enregistrer une fiche de stock active.", status: 422 as const };
+        }
+
+        const nextCategoryId = input.categoryId ?? current.categoryId;
+        const nextModelId = input.modelId ?? current.modelId;
+        const [category, model] = await Promise.all([
+          tx.select({ id: categories.id, name: categories.name }).from(categories).where(and(
+            eq(categories.id, nextCategoryId),
+            eq(categories.shopId, scope),
+          )).limit(1),
+          tx.select({
+            id: deviceModels.id,
+            name: deviceModels.name,
+            brandName: brands.name,
+          }).from(deviceModels)
+            .innerJoin(brands, and(eq(brands.shopId, scope), eq(brands.id, deviceModels.brandId)))
+            .where(and(eq(deviceModels.id, nextModelId), eq(deviceModels.shopId, scope)))
+            .limit(1),
+        ]);
+        if (!category[0] || !model[0]) {
+          return { error: "Catégorie ou modèle invalide pour cette boutique.", status: 422 as const };
+        }
+
+        const nextQuantity = input.quantity ?? current.quantity;
+        const [row] = await tx.update(stockItems).set({
+          categoryId: nextCategoryId,
+          modelId: nextModelId,
+          quantity: nextQuantity,
+          ...(input.unitPrice !== undefined ? { unitPrice: String(input.unitPrice) } : {}),
+          ...(input.currency !== undefined ? { currency: input.currency } : {}),
+          ...(input.lowStockThreshold !== undefined ? { lowStockThreshold: input.lowStockThreshold } : {}),
+          ...(input.active !== undefined ? { active: input.active } : {}),
+          updatedAt: new Date(),
+        }).where(and(eq(stockItems.id, current.id), eq(stockItems.shopId, scope))).returning();
+
+        const quantityDelta = nextQuantity - current.quantity;
+        if (quantityDelta !== 0) {
+          await tx.insert(stockMovements).values({
+            shopId: scope,
+            stockItemId: current.id,
+            type: "adjustment",
+            quantityDelta,
+            quantityAfter: nextQuantity,
+            createdBy: session.userId,
+            note: "Correction de la fiche de stock",
+            categoryName: category[0].name,
+            brandName: model[0].brandName,
+            modelName: model[0].name,
+          });
+        }
+        return { item: row };
+      });
+      if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
+      updated = result.item;
     }
     if (!updated) return NextResponse.json({ error: "Élément introuvable dans cette boutique." }, { status: 404 });
     await recordPlatformActivity(scope, "catalogChanges");

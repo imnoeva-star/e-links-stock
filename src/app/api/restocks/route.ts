@@ -80,6 +80,9 @@ export async function POST(request: Request) {
         quantityAfter: updated.quantity,
         createdBy: session.userId,
         note: note || null,
+        categoryName: item.category,
+        brandName: item.brand,
+        modelName: item.model,
       });
       return { status: "ok" as const, stockItemId: updated.id, quantity: updated.quantity };
     });

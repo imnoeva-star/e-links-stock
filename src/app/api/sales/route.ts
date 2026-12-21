@@ -206,6 +206,9 @@ export async function POST(request: Request) {
         quantityDelta: -quantity,
         quantityAfter: updatedStock.quantity,
         createdBy: session.userId,
+        categoryName: item.categoryName,
+        brandName: item.brandName,
+        modelName,
       });
       const [alertPreferences] = await tx.select({
         telegramSalesAlertsEnabled: shopSettings.telegramSalesAlertsEnabled,

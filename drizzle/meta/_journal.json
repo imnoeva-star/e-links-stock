@@ -92,6 +92,13 @@
       "when": 1797756680408,
       "tag": "0012_safe_rogue",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797853881632,
+      "tag": "0013_high_warbound",
+      "breakpoints": true
     }
   ]
 }

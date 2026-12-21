@@ -144,6 +144,7 @@ export default function StockApp({ initialPage = "overview" }: { initialPage?: P
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [catalog, setCatalog] = useState<CatalogData>({ categories: [], brands: [], models: [], stock: [] });
   const [sales, setSales] = useState<Sale[]>([]);
+  const [editingStockItem, setEditingStockItem] = useState<StockItem | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [telegramBotLink, setTelegramBotLink] = useState<TelegramBotLink | null>(null);
   const [report, setReport] = useState<Report | null>(null);
@@ -765,29 +766,20 @@ export default function StockApp({ initialPage = "overview" }: { initialPage?: P
     );
   }
 
-  async function updateStockItem(item: StockItem) {
-    const unitPriceInput = window.prompt("Prix unitaire obligatoire :", item.unitPrice ?? "");
-    if (unitPriceInput === null) return;
-    const unitPrice = Number(unitPriceInput.trim());
-    if (!unitPriceInput.trim() || !Number.isFinite(unitPrice) || unitPrice < 0 || unitPrice > 9999999999) {
-      showError(new Error("Saisissez un prix unitaire valide supérieur ou égal à zéro."));
-      return;
-    }
-    const currency = window.prompt("Devise du prix (CDF, USD ou EUR) :", item.currency)?.trim().toUpperCase();
-    if (!currency) return;
-    if (!CURRENCIES.some((option) => option.value === currency)) {
-      showError(new Error("Choisissez une devise valide : CDF, USD ou EUR."));
-      return;
-    }
-    const threshold = window.prompt("Seuil d'alerte :", String(item.lowStockThreshold));
-    if (threshold === null) return;
-    await runAction(() => api("/api/catalog", "PATCH", {
-      kind: "stock",
-      id: item.id,
-      unitPrice,
-      currency,
-      lowStockThreshold: Number(threshold),
-    }), "Fiche de stock mise à jour.");
+  async function updateStockItem(item: StockItem, changes: {
+    categoryId: string;
+    modelId: string;
+    quantity: number;
+    unitPrice: number;
+    currency: string;
+    lowStockThreshold: number;
+  }) {
+    const saved = await runAction(
+      () => api("/api/catalog", "PATCH", { kind: "stock", id: item.id, ...changes }),
+      "Fiche de stock mise à jour. La correction de quantité est enregistrée dans les mouvements.",
+    );
+    if (saved) setEditingStockItem(null);
+    return saved;
   }
 
   if (!introDone || booting) {
@@ -1151,7 +1143,7 @@ export default function StockApp({ initialPage = "overview" }: { initialPage?: P
               pricesEnabled={settings?.pricesEnabled ?? true}
               isAdmin={session.role === "admin"}
               onRestock={(item) => void submitRestock(item)}
-              onEdit={(item) => void updateStockItem(item)}
+              onEdit={setEditingStockItem}
               onDelete={(item) => void deleteCatalogItem("stock", { id: item.id, name: `${item.brandName} ${item.modelName} · ${item.categoryName}` })}
             />
           </section>}
@@ -1165,7 +1157,7 @@ export default function StockApp({ initialPage = "overview" }: { initialPage?: P
               toggle={toggleCatalog}
               deleteItem={deleteCatalogItem}
               rename={renameItem}
-              editStock={updateStockItem}
+              editStock={setEditingStockItem}
               currency={settings?.currency ?? "CDF"}
             /> : <div className="empty-panel">La gestion du catalogue est réservée à l’Admin.</div>}
           </section>}
@@ -1346,6 +1338,14 @@ export default function StockApp({ initialPage = "overview" }: { initialPage?: P
           <footer className="page-footer"><span>© {new Date().getFullYear()} E-Links Gestion de stock</span><span>Indépendant · Multi-boutiques · {settings?.name ?? "E-Links"}</span></footer>
         </div>
       </main>
+      {editingStockItem && <StockItemEditor
+        item={editingStockItem}
+        categories={catalog.categories}
+        models={catalog.models}
+        working={working}
+        onClose={() => setEditingStockItem(null)}
+        onSave={(changes) => updateStockItem(editingStockItem, changes)}
+      />}
     </div>
   );
 
@@ -1939,7 +1939,7 @@ function CatalogManager({ catalog, working, submit, toggle, deleteItem, rename, 
   toggle: (kind: string, item: { id: string; active: boolean }) => Promise<void>;
   deleteItem: (kind: string, item: { id: string; name: string }) => Promise<void>;
   rename: (kind: string, id: string, name: string) => Promise<void>;
-  editStock: (item: StockItem) => Promise<void>;
+  editStock: (item: StockItem) => void;
   currency: string;
 }) {
   const activeCategories = catalog.categories.filter((item) => item.active);
@@ -1986,6 +1986,7 @@ function CatalogManager({ catalog, working, submit, toggle, deleteItem, rename, 
                     <span className="catalog-model-stock-meta">{item.quantity} u. · {item.unitPrice === null ? "Prix requis" : money(item.unitPrice, item.currency)} · seuil {item.lowStockThreshold}</span>
                     <button className="mini-icon-button" title="Modifier la fiche de stock" onClick={() => void editStock(item)}>✎</button>
                     <button className="mini-icon-button" title={item.active ? "Désactiver la fiche" : "Réactiver la fiche"} onClick={() => void toggle("stock", item)}>{item.active ? "−" : "+"}</button>
+                    <button className="mini-icon-button delete-icon" title="Supprimer la fiche en conservant les ventes et mouvements" onClick={() => void deleteItem("stock", { id: item.id, name: `${selectedBrand.name} ${model.name} · ${item.categoryName}` })}>×</button>
                   </div>) : <p className="catalog-model-empty">Aucun type d’article associé à ce modèle.</p>}
                 </div>
                 {model.active && selectedBrand.active && <form className="catalog-link-form" onSubmit={(event) => {
@@ -2069,6 +2070,93 @@ function CatalogManager({ catalog, working, submit, toggle, deleteItem, rename, 
       </form>
       <div className="catalog-stock-list">{catalog.stock.map((item) => <div className={`catalog-stock-row ${item.active ? "" : "is-inactive"}`} key={item.id}><span><strong>{item.brandName} {item.modelName}</strong><small>{item.categoryName} · {item.quantity} unité(s) · {item.unitPrice === null ? "Prix requis" : money(item.unitPrice, item.currency)} · alerte à {item.lowStockThreshold}</small></span><button className="mini-icon-button" title="Modifier prix, devise et seuil" onClick={() => void editStock(item)}>✎</button><button className="mini-icon-button" title={item.active ? "Désactiver" : "Réactiver"} onClick={() => void toggle("stock", item)}>{item.active ? "−" : "+"}</button><button className="mini-icon-button delete-icon" title="Supprimer la fiche; conserver ventes et mouvements" onClick={() => void deleteItem("stock", { id: item.id, name: `${item.brandName} ${item.modelName} · ${item.categoryName}` })}>×</button></div>)}</div>
     </CatalogCard>
+  </div>;
+}
+
+function StockItemEditor({
+  item,
+  categories,
+  models,
+  working,
+  onClose,
+  onSave,
+}: {
+  item: StockItem;
+  categories: Category[];
+  models: DeviceModel[];
+  working: boolean;
+  onClose: () => void;
+  onSave: (changes: {
+    categoryId: string;
+    modelId: string;
+    quantity: number;
+    unitPrice: number;
+    currency: string;
+    lowStockThreshold: number;
+  }) => Promise<boolean>;
+}) {
+  const selectableCategories = categories.filter((category) => category.active || category.id === item.categoryId);
+  const selectableModels = models.filter((model) => model.active || model.id === item.modelId);
+
+  return <div className="stock-editor-backdrop" onMouseDown={(event) => {
+    if (event.target === event.currentTarget && !working) onClose();
+  }}>
+    <section className="panel stock-editor" role="dialog" aria-modal="true" aria-labelledby="stock-editor-title">
+      <div className="panel-heading">
+        <div><h2 id="stock-editor-title">Modifier la fiche de stock</h2><p>{item.brandName} {item.modelName} · {item.categoryName}</p></div>
+        <button type="button" className="mini-icon-button" aria-label="Fermer" disabled={working} onClick={onClose}>×</button>
+      </div>
+      <form className="form-stack" onSubmit={(event) => {
+        event.preventDefault();
+        const values = new FormData(event.currentTarget);
+        const unitPrice = Number(values.get("unitPrice"));
+        const quantity = Number(values.get("quantity"));
+        const lowStockThreshold = Number(values.get("lowStockThreshold"));
+        if (![unitPrice, quantity, lowStockThreshold].every(Number.isFinite)) return;
+        void onSave({
+          categoryId: String(values.get("categoryId")),
+          modelId: String(values.get("modelId")),
+          quantity,
+          unitPrice,
+          currency: String(values.get("currency")),
+          lowStockThreshold,
+        });
+      }}>
+        <label>Type d’article
+          <select name="categoryId" defaultValue={item.categoryId} required>
+            {selectableCategories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+          </select>
+        </label>
+        <label>Marque et modèle
+          <select name="modelId" defaultValue={item.modelId} required>
+            {selectableModels.map((model) => <option key={model.id} value={model.id}>{model.brandName} {model.name}</option>)}
+          </select>
+        </label>
+        <div className="form-row">
+          <label>Quantité actuelle
+            <input name="quantity" type="number" min="0" max="10000000" step="1" defaultValue={item.quantity} required />
+          </label>
+          <label>Seuil d’alerte
+            <input name="lowStockThreshold" type="number" min="0" max="10000000" step="1" defaultValue={item.lowStockThreshold} required />
+          </label>
+        </div>
+        <div className="form-row">
+          <label>Prix unitaire
+            <input name="unitPrice" type="number" min="0" max="9999999999" step="0.01" defaultValue={item.unitPrice ?? ""} required />
+          </label>
+          <label>Devise
+            <select name="currency" defaultValue={item.currency} required>
+              {CURRENCIES.map((currency) => <option key={currency.value} value={currency.value}>{currency.value}</option>)}
+            </select>
+          </label>
+        </div>
+        <p className="field-hint">Toute correction de quantité sera ajoutée à l’historique des mouvements. Les ventes existantes restent inchangées.</p>
+        <div className="stock-editor-actions">
+          <button type="button" className="button button-secondary" disabled={working} onClick={onClose}>Annuler</button>
+          <button className="button button-primary" disabled={working}>{working ? "Enregistrement…" : "Enregistrer la fiche"}</button>
+        </div>
+      </form>
+    </section>
   </div>;
 }
 
